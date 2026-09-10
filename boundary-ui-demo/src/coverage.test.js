@@ -1,0 +1,11 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {polygon,featureCollection} from '@turf/turf';
+import {coverage} from './coverage.js';
+const square=polygon([[[0,0],[2,0],[2,2],[0,2],[0,0]]]);
+const other=polygon([[[5,5],[6,5],[6,6],[5,6],[5,5]]]);
+const boundaries=featureCollection([square,other]);
+test('administrative selection includes the whole touched region beyond the radius',()=>{const a=coverage([1,1],5,'districts',boundaries);assert.equal(a.regions.length,1);assert.equal(a.contains([1.9,1.9]),true);assert.equal(a.contains([5.5,5.5]),false)});
+test('exact circle excludes distant reports in same district',()=>{const a=coverage([1,1],5,'circle',boundaries);assert.equal(a.contains([1,1]),true);assert.equal(a.contains([1.9,1.9]),false)});
+test('increasing radius expands selected regions',()=>{assert.equal(coverage([1,1],800,'states',boundaries).regions.length,2)});
+test('ocean or outside-data selection is empty',()=>{assert.equal(coverage([-20,-20],5,'districts',boundaries).regions.length,0)});
