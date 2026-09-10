@@ -43,13 +43,15 @@ import {
   type PolicyOutcome,
   type StoredPacket,
   type TransportKind,
+  LinkReceiptResult,
+  type LinkReceiptResultValue,
 } from '@dsm/contracts';
 import { budgetClassFor, toEpochS } from '@dsm/codec';
 import { validate, type ValidationResult } from '@dsm/validator';
 import { DefaultPolicyEngine } from '@dsm/policy';
 import { IncidentReducer, type IncidentView } from '@dsm/incident';
 import { MapProjection, toMapOperations, type VisibleObject } from '@dsm/mapkit';
-import { afterTransfer, planTransfer, type NeighborContext, type RelayCandidate } from '@dsm/routing';
+import { afterOffer, afterReceipt, planTransfer, type NeighborContext, type RelayCandidate } from '@dsm/routing';
 import { MemoryEventSink, MemoryFileRepository, MemoryMapObjectRepository, MemoryPacketRepository, MemoryPeerRepository } from '@dsm/store';
 import { FileAssembler } from './file-assembler.js';
 
@@ -346,7 +348,11 @@ export class NodeEngine {
         ...(meta.previousHopToken ? { previousHopToken: meta.previousHopToken } : {}),
         ...(meta.campaignId ? { campaignId: meta.campaignId } : {}),
       };
-      storeOutcome = await this.packets.insert(stored, observation, this.newCustody(packet, policy, atMs));
+      storeOutcome = await this.packets.insert(
+        stored,
+        observation,
+        this.newCustody(packet, policy, atMs, meta.previousHopToken),
+      );
 
       if (storeOutcome === 'inserted') {
         this.queueEpoch = (this.queueEpoch + 1) & 0xffff;
@@ -378,6 +384,18 @@ export class NodeEngine {
     // (REL-006, 02-... "Duplicate packet: suppress duplicate action/display
     // while recording useful observation").
     if (storeOutcome === 'duplicate') {
+      // A duplicate must not repeat any ACTION, but it still carries one useful
+      // fact: whoever just sent it holds it. Recording that keeps us from
+      // offering the packet back to a peer we now know has it.
+      if (meta.previousHopToken) {
+        const custody = await this.packets.getCustody(packetId);
+        if (custody && !custody.knownHolders.includes(meta.previousHopToken)) {
+          await this.packets.updateCustody({
+            ...custody,
+            knownHolders: [...custody.knownHolders, meta.previousHopToken],
+          });
+        }
+      }
       this.emit({
         category: EventCategory.POLICY,
         name: 'duplicate-suppressed',
@@ -501,22 +519,91 @@ export class NodeEngine {
     return planTransfer(candidates, ctx);
   }
 
-  async recordTransfer(packetId: PacketId, peerToken: string, nowMs: number): Promise<void> {
+  /**
+   * Records that a record was written to the link for `peerToken`.
+   *
+   * Named for what it is: an OFFER, not a delivery. Custody is only credited
+   * with a holder once that peer's LINK_RECEIPT arrives -- see
+   * `recordLinkReceipt`.
+   */
+  async recordOffer(packetId: PacketId, peerToken: string, nowMs: number): Promise<void> {
     const custody = await this.packets.getCustody(packetId);
     const stored = await this.packets.get(packetId);
     if (!custody || !stored) return;
-    await this.packets.updateCustody(
-      afterTransfer(custody, peerToken, nowMs, stored.packet.header.type, stored.packet.header.severity),
-    );
+    await this.packets.updateCustody(afterOffer(custody, peerToken, nowMs));
     this.emit({
       category: EventCategory.TRANSFER,
-      name: 'record-sent',
+      name: 'record-offered',
       severity: 'debug',
       atMs: nowMs,
       packetId,
       peerToken,
       bytes: stored.encoded.totalBytes,
     });
+  }
+
+  /**
+   * Applies a peer's LINK_RECEIPT to the custody of the packet it names.
+   *
+   * Returns true when it moved custody. A receipt for a packet this node does
+   * not hold is not an error -- receipts are relayed onward like anything
+   * else, so most of them are about other nodes' traffic.
+   */
+  async recordLinkReceipt(receipt: Packet, nowMs: number): Promise<boolean> {
+    const payload = receipt.payload as Record<string, unknown>;
+    const forPacketId = typeof payload['forPacketId'] === 'string' ? payload['forPacketId'] : undefined;
+    const nodeToken = typeof payload['receivingNodeToken'] === 'string' ? payload['receivingNodeToken'] : undefined;
+    if (!forPacketId || !nodeToken) return false;
+
+    const custody = await this.packets.getCustody(forPacketId);
+    const stored = await this.packets.get(forPacketId);
+    if (!custody || !stored) return false;
+
+    // The receipt names the digest prefix it saw. A mismatch means it is
+    // describing a different packet that collided on the ID, and it must not
+    // be allowed to mark a holder for ours.
+    const digestPrefix = payload['digestPrefix'];
+    if (typeof digestPrefix === 'string' && digestPrefix !== stored.packet.header.digestPrefix) {
+      this.emit({
+        category: EventCategory.TRANSFER,
+        name: 'receipt-digest-mismatch',
+        severity: 'warn',
+        atMs: nowMs,
+        packetId: forPacketId,
+        peerToken: nodeToken,
+        reason: 'reject.digest-conflict',
+      });
+      return false;
+    }
+
+    const raw = Number(payload['result'] ?? LinkReceiptResult.ACCEPTED);
+    const result = (
+      raw === LinkReceiptResult.REJECTED_INVALID ||
+      raw === LinkReceiptResult.REJECTED_DUPLICATE ||
+      raw === LinkReceiptResult.REJECTED_FULL
+        ? raw
+        : LinkReceiptResult.ACCEPTED
+    ) as LinkReceiptResultValue;
+
+    const budget = CLASS_BUDGETS[budgetClassFor(stored.packet.header.type, stored.packet.header.severity)];
+    const updated = afterReceipt(custody, nodeToken, result, budget);
+    await this.packets.updateCustody(updated);
+
+    this.emit({
+      category: EventCategory.TRANSFER,
+      name: 'receipt-applied',
+      severity: 'debug',
+      atMs: nowMs,
+      packetId: forPacketId,
+      peerToken: nodeToken,
+      result: String(raw),
+      metrics: {
+        holders: updated.knownHolders.length,
+        copyBudgetRemaining: updated.copyBudgetRemaining,
+        linkReceiptCount: updated.linkReceiptCount,
+      },
+    });
+    return true;
   }
 
   /** Packet IDs this node can offer, for the inventory phase. */
@@ -531,6 +618,15 @@ export class NodeEngine {
     const evicted = await this.packets.evictExpired(nowS);
     const peersEvicted = await this.peers.evictStale(nowMs);
     const incidentsExpired = this.incidents.expireOlderThan(nowS, CLASS_BUDGETS.HIGH.ttlS).length;
+
+    // `previousHopByPacket` grew for the life of the process: an entry was
+    // added for every packet ever received and removed for none. Custody now
+    // carries the sender as a known holder, so this map is only a fast path --
+    // and it must not outlive the packets it describes.
+    for (const packetId of this.previousHopByPacket.keys()) {
+      if (!(await this.packets.hasSeen(packetId))) this.previousHopByPacket.delete(packetId);
+    }
+
     await this.recomputeQueueSummary();
     return { evicted, peersEvicted, incidentsExpired };
   }
@@ -632,7 +728,12 @@ export class NodeEngine {
     };
   }
 
-  private newCustody(packet: Packet, policy: PolicyOutcome, atMs: number): CustodyRecord {
+  private newCustody(
+    packet: Packet,
+    policy: PolicyOutcome,
+    atMs: number,
+    previousHopToken?: string,
+  ): CustodyRecord {
     const budget = CLASS_BUDGETS[budgetClassFor(packet.header.type, packet.header.severity)];
     const isOwn = packet.header.sourceId === this.options.localSourceId;
     return {
@@ -640,7 +741,13 @@ export class NodeEngine {
       state: isOwn ? 'created-locally' : 'stored',
       copyBudgetRemaining: policy.relay === 'never' ? 0 : budget.copyBudget,
       copiesMade: 0,
-      knownHolders: [],
+      // The node that handed us this packet demonstrably holds it. Recording it
+      // here is both stronger and cheaper than `previousHopByPacket`: it is
+      // durable, it survives a restart with the custody record, and it means
+      // the NEIGHBOR_ALREADY_HAS gate stops us bouncing the packet straight
+      // back at its sender without a second unbounded map to consult.
+      knownHolders: previousHopToken ? [previousHopToken] : [],
+      offeredTo: {},
       uploadState:
         policy.upload === 'never'
           ? 'not-eligible'

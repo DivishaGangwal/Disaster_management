@@ -160,6 +160,18 @@ export const SESSION = {
   MAX_INVENTORY_ENTRIES: 48,
   /** Explicit critical IDs always sent in full before the compact summary. */
   MAX_CRITICAL_EXPLICIT_IDS: 16,
+  /**
+   * A KNOWN peer is reconciled at least this often, even when nothing appears
+   * to have changed.
+   *
+   * The session skip is allowed to trust `inventoryHint`, which is a 16-bit
+   * XOR fold: a mismatch is reliable, a MATCH is only probable. This bounds the
+   * cost of a false match -- or of a hint that has drifted, since the digest is
+   * only corrected in recomputeQueueSummary() -- to one interval rather than
+   * forever. Cheap: one handshake per peer per 30s is a few percent of radio
+   * time against the alternative of a permanently stuck packet.
+   */
+  FORCED_RESYNC_MS: 30_000,
   /** Backoff after a failed session, before jitter. */
   BACKOFF_BASE_MS: 2_000,
   BACKOFF_MAX_MS: 60_000,
@@ -189,6 +201,17 @@ export const STORAGE = {
   MAX_EVENT_LOG_ENTRIES: 5_000,
   /** How long a terminal record is kept to suppress stale copies (SOS-009). */
   TOMBSTONE_RETENTION_S: 2 * 3600,
+  /**
+   * How often the housekeeping pass runs.
+   *
+   * maintain() is the ONLY correction point for three one-directional values:
+   * `waitingPriority` is a running minimum that cannot rise when the packet
+   * that set it expires, `inventoryDigest` is an XOR that cannot be undone for
+   * a packet the repository evicted without saying which, and retention expiry
+   * happens nowhere else. It used to run once at startup, so a node that ever
+   * held an SOS advertised "life-critical waiting" until it was killed.
+   */
+  MAINTENANCE_INTERVAL_MS: 30_000,
 } as const;
 
 export const FRESHNESS = {

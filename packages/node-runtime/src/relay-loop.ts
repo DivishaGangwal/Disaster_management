@@ -18,6 +18,9 @@ import {
   type Packet,
   type TransportAdapter,
   type TransportEvent,
+  LinkReceiptResult,
+  RejectReason,
+  type DiscoverySummary,
 } from '@dsm/contracts';
 import {
   buildHello,
@@ -32,7 +35,7 @@ import {
 } from '@dsm/codec';
 import { backoffMs, SessionStateMachine, shouldInitiate } from '@dsm/routing';
 import { buildDiscoverySummary, CapabilityBit } from '@dsm/transport-core';
-import type { NodeEngine } from './node-engine.js';
+import type { IngestResult, NodeEngine } from './node-engine.js';
 
 export interface RelayLoopOptions {
   readonly engine: NodeEngine;
@@ -72,11 +75,27 @@ export class RelayLoop {
   /** REL-007: earliest next connection attempt per peer, from backoffMs(). */
   private readonly nextAttemptAtMs = new Map<string, number>();
   /**
-   * REL-003 optimisation: the (their epoch, our epoch) pair at the last
-   * completed reconciliation with a peer. If neither side's queue has changed
-   * since, there is nothing to exchange and the whole session is skipped.
+   * REL-003 optimisation: what was true at the last COMPLETED reconciliation
+   * with a peer. If neither side's queue has changed since, there is nothing to
+   * exchange and the whole session is skipped before openSession is reached.
+   *
+   * `atMs` bounds how long that conclusion may stand -- see
+   * SESSION.FORCED_RESYNC_MS and the hint caveat in `shouldSkipSession`.
    */
-  private readonly lastReconciled = new Map<string, { theirs: number; ours: number }>();
+  private readonly lastReconciled = new Map<string, { theirs: number; ours: number; atMs: number }>();
+  /**
+   * Peer queue epoch learned from its INVENTORY, held until the session ACTUALLY
+   * ENDS.
+   *
+   * `lastReconciled` used to be written in the middle of absorbInventory, right
+   * after pushing. But packets RECEIVED in that same session arrive as separate
+   * record-received events which are handled after absorbInventory has already
+   * returned, so `ours` was stale the instant it was recorded -- and the skip
+   * then never fired for any session that actually moved a packet, which is
+   * every session that mattered. Committing at session-closed reads the epoch
+   * once the exchange is genuinely over.
+   */
+  private readonly pendingReconcile = new Map<string, number>();
   /**
    * Peers with an openSession() still in flight.
    *
@@ -143,6 +162,7 @@ export class RelayLoop {
     this.sessions.clear();
     this.helloSent.clear();
     this.peerCapabilities.clear();
+    this.pendingReconcile.clear();
     await this.options.adapter.stopRelay();
     this.options.engine.events.emit({
       category: EventCategory.RELAY_LIFECYCLE,
@@ -228,28 +248,19 @@ export class RelayLoop {
         // connection even when it moves nothing, and peers re-advertise
         // constantly -- so this is the difference between a fixed per-contact
         // tax and near-silence once a neighbourhood has converged.
-        const reconciled = this.lastReconciled.get(event.nodeToken);
-        const nothingChanged =
-          reconciled !== undefined &&
-          reconciled.theirs === event.summary.queueEpoch &&
-          reconciled.ours === engine.currentQueueEpoch &&
-          // A truncated peer never finished telling us what it holds, so
-          // "neither epoch moved" does NOT mean there is nothing to exchange --
-          // it means the rest of its queue is static and was never named. This
-          // pair of conditions used to compound into a permanent blind spot:
-          // the inventory cut at four entries and the skip then guaranteed the
-          // fifth was never mentioned again.
-          !this.peerInventoryTruncated.has(event.nodeToken);
-
-        if (nothingChanged) {
+        const skip = this.shouldSkipSession(event.nodeToken, event.summary, event.observedAtMs);
+        if (skip) {
           engine.events.emit({
             category: EventCategory.INVENTORY,
             name: 'session-skipped',
             severity: 'debug',
             atMs: event.observedAtMs,
             peerToken: event.nodeToken,
-            reason: 'no useful difference',
-            metrics: { queueEpoch: event.summary.queueEpoch },
+            reason: skip,
+            metrics: {
+              queueEpoch: event.summary.queueEpoch,
+              inventoryHint: event.summary.inventoryHint,
+            },
           });
           break;
         }
@@ -322,44 +333,57 @@ export class RelayLoop {
           break;
         }
 
+        // A LINK_RECEIPT is the sender's acceptance signal, and until now it
+        // reached no one: it was stored and relayed onward like any other
+        // packet and nothing ever read `forPacketId`. Apply it to custody
+        // BEFORE ingest, so it lands even if policy declines to store it, then
+        // fall through so its onward relay is unchanged.
+        if (peek.ok && peek.packet.header.type === MessageType.LINK_RECEIPT) {
+          await engine.recordLinkReceipt(peek.packet, event.atMs);
+        }
+
         const result = await engine.ingest(event.bytes, event.transport, {
           previousHopToken: event.peerToken,
           atMs: event.atMs,
         });
 
-        // A receipt is issued ONLY after durable acceptance (02-...).
-        if (result.accepted && result.packetId) {
-          const decoded = decodePacket(event.bytes);
-          if (decoded.ok && decoded.packet.header.type !== MessageType.LINK_RECEIPT) {
-            const receipt = buildLinkReceipt(
-              {
-                sourceId: engine.localSourceId,
-                sourceClass:
-                  engine.profile.role === 'responder'
-                    ? SourceClass.RESPONDER_PROVISIONED
-                    : SourceClass.GENERAL_PUBLIC,
-                nowS: toEpochS(event.atMs),
-              },
-              result.packetId,
-              decoded.packet.header.digestPrefix,
-              engine.nodeToken,
-              0,
-            );
-            try {
-              await adapter.sendRecord(event.sessionId, receipt);
-            } catch (error) {
-              // The peer may already have closed; the receipt is best-effort.
-              engine.events.emit({
-                category: EventCategory.TRANSFER,
-                name: 'receipt-send-failed',
-                severity: 'warn',
-                atMs: event.atMs,
-                sessionId: event.sessionId,
-                peerToken: event.peerToken,
-                packetId: result.packetId,
-                reason: error instanceof Error ? error.message : String(error),
-              });
-            }
+        // A receipt is issued once the packet has been fully DECIDED -- stored
+        // durably, or refused with a reason (02-...).
+        //
+        // It used to be sent only when `result.accepted` was true, and always
+        // with result code 0. A rejection was therefore indistinguishable from
+        // a lost receipt, and the sender -- which had already credited the peer
+        // as a holder on write success -- had nothing to correct itself with.
+        if (peek.ok && peek.packet.header.type !== MessageType.LINK_RECEIPT) {
+          const forPacketId = result.packetId ?? peek.packet.header.packetId;
+          const receipt = buildLinkReceipt(
+            {
+              sourceId: engine.localSourceId,
+              sourceClass:
+                engine.profile.role === 'responder'
+                  ? SourceClass.RESPONDER_PROVISIONED
+                  : SourceClass.GENERAL_PUBLIC,
+              nowS: toEpochS(event.atMs),
+            },
+            forPacketId,
+            peek.packet.header.digestPrefix,
+            engine.nodeToken,
+            linkReceiptResultFor(result),
+          );
+          try {
+            await adapter.sendRecord(event.sessionId, receipt);
+          } catch (error) {
+            // The peer may already have closed; the receipt is best-effort.
+            engine.events.emit({
+              category: EventCategory.TRANSFER,
+              name: 'receipt-send-failed',
+              severity: 'warn',
+              atMs: event.atMs,
+              sessionId: event.sessionId,
+              peerToken: event.peerToken,
+              packetId: forPacketId,
+              reason: error instanceof Error ? error.message : String(error),
+            });
           }
         }
 
@@ -368,6 +392,18 @@ export class RelayLoop {
       }
 
       case 'session-closed': {
+        // The exchange is genuinely over, so this is the first point at which
+        // our own queue epoch reflects everything the peer sent us.
+        const theirs = this.pendingReconcile.get(event.peerToken);
+        if (theirs !== undefined) {
+          this.pendingReconcile.delete(event.peerToken);
+          this.lastReconciled.set(event.peerToken, {
+            theirs,
+            ours: engine.currentQueueEpoch,
+            atMs: event.atMs,
+          });
+        }
+
         this.sessions.delete(event.sessionId);
         this.peerInventories.delete(event.peerToken);
         this.helloSent.delete(event.sessionId);
@@ -657,7 +693,7 @@ export class RelayLoop {
         break; // peer closed or moved out of range; custody is unchanged
       }
       machine.recordSent(stored.encoded.totalBytes, now());
-      await engine.recordTransfer(offer.candidate.packetId, peerToken, now());
+      await engine.recordOffer(offer.candidate.packetId, peerToken, now());
     }
   }
 
@@ -736,12 +772,12 @@ export class RelayLoop {
     this.pushed.add(sessionId);
     await this.pushOffers(sessionId, peerToken);
 
-    // Both sides have now announced and pushed. Remember the epoch pair so a
-    // repeat contact with no change on either side is skipped entirely.
-    this.lastReconciled.set(peerToken, {
-      theirs: Number(payload['queueEpoch'] ?? 0),
-      ours: engine.currentQueueEpoch,
-    });
+    // Both sides have now announced and pushed, but the packets this peer is
+    // about to push have NOT arrived yet -- they come as separate
+    // record-received events. Reading our own epoch here would record a value
+    // that is stale before the session ends, so only the peer's epoch is
+    // stashed; the pair is committed in the session-closed handler.
+    this.pendingReconcile.set(peerToken, Number(payload['queueEpoch'] ?? 0));
 
     // ONLY the initiator closes. If the accepting side closed here it would
     // tear the session down before the initiator had seen this inventory and
@@ -866,6 +902,60 @@ export class RelayLoop {
     return this.consecutiveFailures.get(peerToken) ?? 0;
   }
 
+  /**
+   * Decides whether this contact can be skipped WITHOUT opening a connection,
+   * returning the reason when it can. A skip costs nothing at all: the caller
+   * breaks before openSession, so no connectGatt, no service discovery and no
+   * MTU negotiation happen.
+   *
+   * TWO independent signals say "nothing to exchange", and they fail in
+   * different ways, which is why both are consulted:
+   *
+   *  - QUEUE EPOCHS are self-referential. "My queue changed since you last saw
+   *    me" is a fact about one node, so a pair of them only proves that neither
+   *    side has stored anything since the last reconciliation. That is a strong
+   *    signal and it is exact -- but it is destroyed by any insert at all, and
+   *    LINK_RECEIPT is stored and relayed like everything else, so in an active
+   *    mesh both epochs move constantly and this test essentially never passes.
+   *
+   *  - THE INVENTORY HINT is an order-independent XOR fold of the relayable
+   *    set, so unlike the epoch it can be compared BETWEEN nodes: equal hints
+   *    mean the two nodes probably hold the same packets. It is exactly what
+   *    survives the receipt churn above -- when both sides store the same
+   *    receipt, both epochs move but both hints move identically.
+   *
+   * The hint is 16 bits and is only corrected in recomputeQueueSummary(), so a
+   * MATCH is probable, not certain (a MISMATCH is reliable -- it can only mean
+   * the sets differ). Drift makes it fail to match rather than falsely match,
+   * so it errs toward doing the work. SESSION.FORCED_RESYNC_MS bounds what a
+   * false match can cost: a known peer is reconciled at least that often
+   * regardless, so a packet can be delayed by one interval, never stranded.
+   */
+  private shouldSkipSession(
+    peerToken: string,
+    summary: DiscoverySummary,
+    observedAtMs: number,
+  ): string | undefined {
+    const reconciled = this.lastReconciled.get(peerToken);
+    if (reconciled === undefined) return undefined; // never met: always connect
+
+    // A truncated peer never finished telling us what it holds, so neither
+    // signal may be trusted: the rest of its queue was never named and no epoch
+    // will move on its own to prove it exists.
+    if (this.peerInventoryTruncated.has(peerToken)) return undefined;
+
+    if (observedAtMs - reconciled.atMs >= SESSION.FORCED_RESYNC_MS) return undefined;
+
+    const engine = this.options.engine;
+    if (reconciled.theirs === summary.queueEpoch && reconciled.ours === engine.currentQueueEpoch) {
+      return 'no useful difference: neither queue epoch moved';
+    }
+    if (summary.inventoryHint === engine.currentInventoryHint) {
+      return 'no useful difference: inventory hints agree';
+    }
+    return undefined;
+  }
+
   private hasSessionWith(peerToken: string): boolean {
     const now = this.options.now();
     for (const [sessionId, session] of this.sessions) {
@@ -882,4 +972,29 @@ export class RelayLoop {
     }
     return false;
   }
+}
+
+/**
+ * Maps an ingest outcome onto the LINK_RECEIPT result codes.
+ *
+ * REJECTED_DUPLICATE is reported for a packet the peer already held: the
+ * ingest ACCEPTED it (the observation is recorded) but nothing new was stored,
+ * and for the sender's purposes the peer is a confirmed holder either way.
+ *
+ * REJECTED_FULL is kept distinct from REJECTED_INVALID because it is the only
+ * transient refusal -- the sender refunds the copy for it and not for the rest.
+ */
+function linkReceiptResultFor(result: IngestResult): number {
+  if (result.accepted) {
+    return result.storeOutcome === 'duplicate'
+      ? LinkReceiptResult.REJECTED_DUPLICATE
+      : LinkReceiptResult.ACCEPTED;
+  }
+  if (!result.validation.ok) {
+    const reason = result.validation.reason;
+    if (reason === RejectReason.STORAGE_FULL || reason === RejectReason.QUEUE_FULL) {
+      return LinkReceiptResult.REJECTED_FULL;
+    }
+  }
+  return LinkReceiptResult.REJECTED_INVALID;
 }

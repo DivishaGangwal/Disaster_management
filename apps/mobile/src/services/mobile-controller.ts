@@ -24,6 +24,7 @@ import {
   type Tier2RawFrame,
   type TransportKind,
   type DiagnosticEvent,
+  STORAGE,
 } from '@dsm/contracts';
 import { buildCheckinResponse, buildResponderState, buildSosCancel, buildSosCreate, buildSosUpdate, decodePacket, floatToE7, newNodeToken, newSourceId, toEpochS } from '@dsm/codec';
 import { MemoryEventSink } from '@dsm/store';
@@ -66,6 +67,7 @@ class MobileController {
   private gatewaySyncInFlight?: Promise<boolean>;
   private gatewaySyncGeneration = 0;
   private refreshTimer?: ReturnType<typeof setTimeout>;
+  private maintenanceTimer?: ReturnType<typeof setInterval>;
 
   async initialize(role: UserRole = useAppStore.getState().role) {
     if (this.runtime) return this.runtime;
@@ -77,6 +79,7 @@ class MobileController {
 
   async reconfigureRole(role: UserRole) {
     this.stopGatewaySync();
+    this.stopMaintenance();
     await this.stopWavePxListening();
     this.removeWavePxFrameListener?.();
     this.removeWavePxFrameListener = undefined;
@@ -95,6 +98,7 @@ class MobileController {
   /** Stop every foreground/background capability before logout or teardown. */
   async shutdown() {
     this.stopGatewaySync();
+    this.stopMaintenance();
     clearTimeout(this.refreshTimer);
     this.refreshTimer = undefined;
     if (this.wavePxInput) await this.stopWavePxListening().catch(() => undefined);
@@ -128,6 +132,39 @@ class MobileController {
     await this.syncGateway(false);
     if (generation !== this.gatewaySyncGeneration || this.gatewaySyncTimer) return;
     this.gatewaySyncTimer = setInterval(() => { void this.syncGateway(false); }, GATEWAY.SYNC_INTERVAL_MS);
+  }
+
+  /**
+   * Runs the housekeeping pass on a timer.
+   *
+   * maintain() used to be called exactly once, here at startup, and never
+   * again -- so on a device that stayed open, retention expiry never ran and
+   * the two one-directional queue values were never corrected. A node that had
+   * ever held an SOS kept advertising `highestWaitingPriority = 0`
+   * (life-critical waiting) for the rest of the session, and `inventoryHint`
+   * drifted permanently the first time anything was evicted. The session skip
+   * now trusts that hint, so its accuracy is load-bearing rather than cosmetic.
+   *
+   * The advertisement is republished afterwards because both values it carries
+   * may have just changed.
+   */
+  private startMaintenance(runtime: AppRuntime) {
+    if (this.maintenanceTimer) return;
+    this.maintenanceTimer = setInterval(() => {
+      void (async () => {
+        try {
+          await runtime.engine.maintain(Date.now());
+          await runtime.relay.refreshAdvertisement();
+        } catch {
+          // Housekeeping must never take the app down; the next tick retries.
+        }
+      })();
+    }, STORAGE.MAINTENANCE_INTERVAL_MS);
+  }
+
+  stopMaintenance() {
+    clearInterval(this.maintenanceTimer);
+    this.maintenanceTimer = undefined;
   }
 
   stopGatewaySync() {
@@ -194,6 +231,7 @@ class MobileController {
     state.setActiveIncidentId(rebuilt.activeIncidentId);
     state.setHasActiveSos(Boolean(rebuilt.activeIncidentId));
     await runtime.engine.maintain(Date.now());
+    this.startMaintenance(runtime);
     await this.refresh(runtime);
     void this.refreshOfflineMap();
     void this.startGatewaySync();
