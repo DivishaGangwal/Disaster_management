@@ -96,13 +96,14 @@ export function forwardingUtility(candidate: RelayCandidate, ctx: NeighborContex
   if (custody.nextEligibleAtMs !== undefined && custody.nextEligibleAtMs > ctx.nowMs) {
     return refuse(PolicyReason.COOLDOWN_ACTIVE);
   }
-  // PER-PEER cooldown, which is what CLASS_BUDGETS.retryCooldownS has always
-  // said it was: "seconds before the same packet may be offered to the same
-  // neighbor again". It was implemented as one scalar for the whole record, so
-  // a single successful hand-off silenced the packet for every other neighbour
-  // in range -- for 30s on a life-critical SOS and 60s on any other.
+  // PER-PEER retry pacing. This was one scalar for the whole record, so a single
+  // hand-off silenced the packet for EVERY neighbour in range. It is now per
+  // peer AND much shorter (SESSION.PEER_RETRY_MS): the class retryCooldownS
+  // values exist to pace global replication, and gates 1 and 2 already stop us
+  // re-offering to a peer that actually holds the packet -- so all this needs
+  // to do is stop us hammering one that never answered.
   const offeredAt = custody.offeredTo?.[ctx.peer.peerToken];
-  if (offeredAt !== undefined && ctx.nowMs - offeredAt < budget.retryCooldownS * 1000) {
+  if (offeredAt !== undefined && ctx.nowMs - offeredAt < SESSION.PEER_RETRY_MS) {
     return refuse(PolicyReason.COOLDOWN_ACTIVE);
   }
   if (header.hopCount >= header.hopLimit) {

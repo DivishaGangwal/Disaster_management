@@ -21,6 +21,7 @@ import {
   LinkReceiptResult,
   RejectReason,
   type DiscoverySummary,
+  Priority,
 } from '@dsm/contracts';
 import {
   buildHello,
@@ -72,6 +73,22 @@ export class RelayLoop {
   private readonly helloSent = new Set<string>();
   private readonly announced = new Set<string>();
   private readonly pushed = new Set<string>();
+  /**
+   * Sessions that have already made their unfiltered, life-critical-only push.
+   *
+   * Separate from `pushed` so the eager push does not consume the guard the
+   * reconciled push needs.
+   */
+  private readonly eagerPushed = new Set<string>();
+  /**
+   * Packet IDs pushed on a session whose LINK_RECEIPT has not come back.
+   *
+   * The initiator used to close the instant its push loop returned, so these
+   * receipts died with the link and knownHolders was never populated -- which
+   * made it re-offer the same packets to the same peer on the next contact.
+   */
+  private readonly pendingReceipts = new Map<string, Set<string>>();
+  private readonly closeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** REL-007: earliest next connection attempt per peer, from backoffMs(). */
   private readonly nextAttemptAtMs = new Map<string, number>();
   /**
@@ -163,6 +180,10 @@ export class RelayLoop {
     this.helloSent.clear();
     this.peerCapabilities.clear();
     this.pendingReconcile.clear();
+    this.eagerPushed.clear();
+    this.pendingReceipts.clear();
+    for (const timer of this.closeTimers.values()) clearTimeout(timer);
+    this.closeTimers.clear();
     await this.options.adapter.stopRelay();
     this.options.engine.events.emit({
       category: EventCategory.RELAY_LIFECYCLE,
@@ -340,6 +361,16 @@ export class RelayLoop {
         // fall through so its onward relay is unchanged.
         if (peek.ok && peek.packet.header.type === MessageType.LINK_RECEIPT) {
           await engine.recordLinkReceipt(peek.packet, event.atMs);
+          const forPacketId = (peek.packet.payload as Record<string, unknown>)['forPacketId'];
+          const outstanding = this.pendingReceipts.get(event.sessionId);
+          if (outstanding && typeof forPacketId === 'string') {
+            outstanding.delete(forPacketId);
+            // Everything we pushed has been accounted for: close now rather
+            // than idling out the grace period.
+            if (outstanding.size === 0 && this.closeTimers.has(event.sessionId)) {
+              void this.finishSession(event.sessionId);
+            }
+          }
         }
 
         const result = await engine.ingest(event.bytes, event.transport, {
@@ -409,6 +440,11 @@ export class RelayLoop {
         this.helloSent.delete(event.sessionId);
         this.announced.delete(event.sessionId);
         this.pushed.delete(event.sessionId);
+        this.eagerPushed.delete(event.sessionId);
+        this.pendingReceipts.delete(event.sessionId);
+        const closeTimer = this.closeTimers.get(event.sessionId);
+        if (closeTimer) clearTimeout(closeTimer);
+        this.closeTimers.delete(event.sessionId);
 
         // Feed the routing score's link-reliability term (02-... "link
         // reliability from recent sessions"). A clean close or a peer-initiated
@@ -482,6 +518,10 @@ export class RelayLoop {
     // negotiated, and by the time either side reaches pushOffers it has the
     // peer's capability for the routing score.
     await this.announceInventory(sessionId, peerToken);
+
+    // Do NOT wait for the peer's inventory before moving life-critical traffic.
+    // Reconciliation is bookkeeping; an SOS is not. See pushEager.
+    await this.pushEager(sessionId, peerToken);
 
     machine.advance(atMs); // request
   }
@@ -613,6 +653,7 @@ export class RelayLoop {
     if (!this.helloSent.has(sessionId)) {
       try {
         await this.announceHello(sessionId, peerToken);
+        await this.pushEager(sessionId, peerToken);
       } catch (error) {
         engine.events.emit({
           category: EventCategory.SESSION,
@@ -625,6 +666,104 @@ export class RelayLoop {
         });
       }
     }
+  }
+
+  /**
+   * Pushes life-critical traffic IMMEDIATELY, before the peer's inventory.
+   *
+   * WHY THIS EXISTS: the reconciled push cannot run until the peer's INVENTORY
+   * arrives, which is two more round trips after a connect that already cost
+   * discovery, MTU negotiation and a CCCD write. For bulk traffic that wait is
+   * worth it -- it is what stops us re-sending what the peer already holds. For
+   * an SOS it is not: a bookkeeping exchange must never sit in front of a
+   * life-critical packet.
+   *
+   * Bounded so the cost of not knowing the peer's inventory stays small:
+   * priority <= RESPONSE_CONTROL only, and at most EAGER_PUSH_MAX_RECORDS of
+   * them. A packet the peer already holds is answered with a
+   * REJECTED_DUPLICATE receipt, which marks them a holder, so the waste is at
+   * most one copy per packet per peer and never repeats.
+   */
+  private async pushEager(sessionId: string, peerToken: string): Promise<void> {
+    if (this.eagerPushed.has(sessionId)) return;
+    this.eagerPushed.add(sessionId);
+
+    const { engine, now } = this.options;
+    const machine = this.sessions.get(sessionId);
+    if (!machine) return;
+
+    // Deliberately an EMPTY inventory: we do not know what they hold yet. Every
+    // other gate (budget, hop limit, knownHolders, per-peer pacing) still runs.
+    const plan = await engine.planSessionTransfer(peerToken, new Set<string>(), now());
+    const urgent = plan.offers
+      .filter((offer) => offer.candidate.packet.header.priority <= Priority.RESPONSE_CONTROL)
+      .slice(0, SESSION.EAGER_PUSH_MAX_RECORDS);
+
+    if (urgent.length === 0) return;
+
+    engine.events.emit({
+      category: EventCategory.INVENTORY,
+      name: 'eager-push',
+      severity: 'debug',
+      atMs: now(),
+      sessionId,
+      peerToken,
+      metrics: { offered: urgent.length },
+    });
+
+    for (const offer of urgent) {
+      if (!(await this.sendOffer(sessionId, peerToken, offer.candidate.packetId))) break;
+    }
+  }
+
+  /**
+   * Writes one stored packet to the link and records the OFFER.
+   *
+   * Returns false when the link refused it, so the caller stops rather than
+   * hammering a peer that has gone.
+   */
+  private async sendOffer(sessionId: string, peerToken: string, packetId: string): Promise<boolean> {
+    const { engine, adapter, now } = this.options;
+    const machine = this.sessions.get(sessionId);
+    if (!machine) return false;
+
+    const stored = await engine.packets.get(packetId);
+    if (!stored) return true; // evicted under us; not a link failure
+    if (!machine.canSend(stored.encoded.totalBytes)) return false;
+
+    // 02-...: "hop count increments at each application-level relay".
+    // incrementHopInPlace copies rather than mutating, so our own stored copy
+    // keeps its own hop count (04-BLUEPRINT 7.4: a relay adds bounded
+    // observations, it does not rewrite source meaning). Safe because the
+    // payload digest is taken over [type || payload], NOT the header.
+    const relayed = { ...stored.encoded, bytes: incrementHopInPlace(stored.encoded.bytes) };
+    try {
+      await adapter.sendRecord(sessionId, relayed);
+    } catch (error) {
+      engine.events.emit({
+        category: EventCategory.TRANSFER,
+        name: 'record-send-failed',
+        severity: 'warn',
+        atMs: now(),
+        sessionId,
+        peerToken,
+        packetId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      return false; // peer closed or moved out of range; custody is unchanged
+    }
+
+    machine.recordSent(stored.encoded.totalBytes, now());
+    await engine.recordOffer(packetId, peerToken, now());
+
+    // Remember we are owed a receipt, so the close can wait for it.
+    let outstanding = this.pendingReceipts.get(sessionId);
+    if (!outstanding) {
+      outstanding = new Set<string>();
+      this.pendingReceipts.set(sessionId, outstanding);
+    }
+    outstanding.add(packetId);
+    return true;
   }
 
   /**
@@ -660,40 +799,7 @@ export class RelayLoop {
     });
 
     for (const offer of plan.offers) {
-      const stored = await engine.packets.get(offer.candidate.packetId);
-      if (!stored) continue;
-      if (!machine.canSend(stored.encoded.totalBytes)) break;
-      // 02-...: "hop count increments at each application-level relay". This
-      // was the one loop control that never ran -- incrementHopInPlace() existed
-      // in the codec but nothing called it, so every packet travelled at
-      // hopCount 0 forever and validation gate 8 (hopCount >= hopLimit) could
-      // never fire. Replication stayed bounded by copy budgets, TTL,
-      // knownHolders and cooldown, but the hop limit itself was inert.
-      //
-      // Safe to rewrite here: the payload digest is taken over
-      // [type byte || payload] (see payloadDigest), NOT the header, so bumping
-      // hop and repairing the header CRC changes neither packet identity nor
-      // conflict detection. incrementHopInPlace copies rather than mutating, so
-      // our own stored copy keeps its own hop count (04-BLUEPRINT 7.4: a relay
-      // adds bounded observations, it does not rewrite source meaning).
-      const relayed = { ...stored.encoded, bytes: incrementHopInPlace(stored.encoded.bytes) };
-      try {
-        await adapter.sendRecord(sessionId, relayed);
-      } catch (error) {
-        engine.events.emit({
-          category: EventCategory.TRANSFER,
-          name: 'record-send-failed',
-          severity: 'warn',
-          atMs: now(),
-          sessionId,
-          peerToken,
-          packetId: offer.candidate.packetId,
-          reason: error instanceof Error ? error.message : String(error),
-        });
-        break; // peer closed or moved out of range; custody is unchanged
-      }
-      machine.recordSent(stored.encoded.totalBytes, now());
-      await engine.recordOffer(offer.candidate.packetId, peerToken, now());
+      if (!(await this.sendOffer(sessionId, peerToken, offer.candidate.packetId))) break;
     }
   }
 
@@ -787,8 +893,38 @@ export class RelayLoop {
       machine.advance(atMs); // receipt
       machine.advance(atMs); // reconciliation
       machine.advance(atMs); // close
-      await adapter.closeSession(sessionId).catch(() => undefined);
+      this.closeWhenReceiptsSettle(sessionId);
     }
+  }
+
+  /**
+   * Closes the session once every pushed record has been receipted, or after
+   * SESSION.RECEIPT_GRACE_MS, whichever comes first.
+   *
+   * Closing the instant the push loop returned meant the peer's receipts were
+   * still in flight and died with the link. Those receipts are the ONLY thing
+   * that marks a peer as a holder, so losing them made this node re-offer the
+   * same packets to the same peer on every later contact.
+   */
+  private closeWhenReceiptsSettle(sessionId: string): void {
+    if (this.closeTimers.has(sessionId)) return;
+    if ((this.pendingReceipts.get(sessionId)?.size ?? 0) === 0) {
+      void this.finishSession(sessionId);
+      return;
+    }
+    this.closeTimers.set(
+      sessionId,
+      setTimeout(() => void this.finishSession(sessionId), SESSION.RECEIPT_GRACE_MS),
+    );
+  }
+
+  /** Tears the link down and clears anything scheduled against it. */
+  private async finishSession(sessionId: string): Promise<void> {
+    const timer = this.closeTimers.get(sessionId);
+    if (timer) clearTimeout(timer);
+    this.closeTimers.delete(sessionId);
+    this.pendingReceipts.delete(sessionId);
+    await this.options.adapter.closeSession(sessionId).catch(() => undefined);
   }
 
   /**

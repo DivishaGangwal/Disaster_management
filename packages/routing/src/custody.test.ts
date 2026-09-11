@@ -24,6 +24,7 @@ import {
   CLASS_BUDGETS,
   LinkReceiptResult,
   PolicyReason,
+  SESSION,
   Severity,
   SourceClass,
   type CustodyRecord,
@@ -109,15 +110,23 @@ test('handing a packet to one neighbour does not silence it for another', () => 
   assert.equal(toD.forward, true, 'and so must a third, at any point in the cooldown');
 });
 
-test('the SAME neighbour is paced by the class cooldown, then eligible again', () => {
+test('the SAME neighbour is paced by a SHORT retry window, not the class cooldown', () => {
+  // The class retryCooldownS values (30s..600s) paced GLOBAL replication back
+  // when the cooldown was one scalar for the whole record. Per peer, gates 1
+  // and 2 already stop us re-offering to a peer that holds the packet, so this
+  // only has to stop us hammering one that never answered.
   const afterB = afterOffer(freshCustody('P2'), 'bbbb0002', T0);
 
-  const early = decide(afterB, 'bbbb0002', T0 + BUDGET.retryCooldownS * 1000 - 1);
+  const early = decide(afterB, 'bbbb0002', T0 + SESSION.PEER_RETRY_MS - 1);
   assert.equal(early.forward, false);
   assert.equal(early.reason, PolicyReason.COOLDOWN_ACTIVE);
 
-  const later = decide(afterB, 'bbbb0002', T0 + BUDGET.retryCooldownS * 1000 + 1);
-  assert.equal(later.forward, true, 'the per-peer cooldown must expire');
+  const later = decide(afterB, 'bbbb0002', T0 + SESSION.PEER_RETRY_MS + 1);
+  assert.equal(later.forward, true, 'the per-peer retry window must expire');
+  assert.ok(
+    SESSION.PEER_RETRY_MS < BUDGET.retryCooldownS * 1000,
+    'the retry window must be far shorter than the old class cooldown',
+  );
 });
 
 test('an offer is not an acceptance: writing to the link creates no holder', () => {
@@ -150,7 +159,7 @@ test('a peer that rejected the packet is offered it again, not blocked forever',
   const offered = afterOffer(freshCustody('P5'), 'bbbb0002', T0);
   const rejected = afterReceipt(offered, 'bbbb0002', LinkReceiptResult.REJECTED_INVALID, BUDGET);
 
-  const retry = decide(rejected, 'bbbb0002', T0 + BUDGET.retryCooldownS * 1000 + 1);
+  const retry = decide(rejected, 'bbbb0002', T0 + SESSION.PEER_RETRY_MS + 1);
   assert.equal(retry.forward, true, 'a rejection must not permanently remove a peer from the fan-out');
 });
 
@@ -158,7 +167,7 @@ test('a confirmed holder is still refused, which is the gate doing its real job'
   const offered = afterOffer(freshCustody('P6'), 'bbbb0002', T0);
   const held = afterReceipt(offered, 'bbbb0002', LinkReceiptResult.ACCEPTED, BUDGET);
 
-  const again = decide(held, 'bbbb0002', T0 + BUDGET.retryCooldownS * 1000 + 1);
+  const again = decide(held, 'bbbb0002', T0 + SESSION.PEER_RETRY_MS + 1);
   assert.equal(again.forward, false);
   assert.equal(again.reason, PolicyReason.NEIGHBOR_ALREADY_HAS);
 });

@@ -171,7 +171,23 @@ export class DefaultPolicyEngine implements PolicyEngine {
     // --- RELAY ---------------------------------------------------------------
     let relay: RelayDecision;
     let relayReason: PolicyReasonName;
-    if (type === MessageType.FILE_FRAGMENT || type === MessageType.FILE_MANIFEST) {
+    if (type === MessageType.LINK_RECEIPT) {
+      // A link receipt acknowledges ONE HOP: "I, this node, durably stored the
+      // packet you just handed me." It is addressed to the previous hop, it is
+      // consumed there by recordLinkReceipt, and it means nothing to anyone
+      // else -- end-to-end confirmation is BACKEND_ACKNOWLEDGEMENT's job.
+      //
+      // It used to fall through to `urgent` on its RESPONSE_CONTROL priority
+      // and flood the mesh with copy budget 3. Every delivered packet then
+      // spawned a mesh-wide packet ranked above everything except an SOS:
+      // queue volume, session records and inventory slots consumed by
+      // bookkeeping, an inserted packet on every node it reached, and -- worst
+      // -- two peers that received the same real traffic ended up holding
+      // DIFFERENT receipt sets, so their inventory hints disagreed and the
+      // session skip stopped firing. Still stored, for the diagnostics trail.
+      relay = 'never';
+      relayReason = PolicyReason.NOT_UPLOAD_ELIGIBLE;
+    } else if (type === MessageType.FILE_FRAGMENT || type === MessageType.FILE_MANIFEST) {
       relay = 'requested-only'; // FIL-001: bounded, requested transfer only.
       relayReason = PolicyReason.FILE_REQUIRES_EXPLICIT_REQUEST;
     } else if (context.batteryBand <= 0 && header.priority > Priority.RESPONSE_CONTROL) {

@@ -161,6 +161,40 @@ export const SESSION = {
   /** Explicit critical IDs always sent in full before the compact summary. */
   MAX_CRITICAL_EXPLICIT_IDS: 16,
   /**
+   * Per-peer retry pacing for one packet.
+   *
+   * NOT the class retryCooldownS. Those values (30s..600s) were written when
+   * the cooldown was one scalar for the WHOLE record and had to stand in for
+   * global replication pacing. Now that it is per peer, and that gate 1 (the
+   * peer's inventory) and gate 2 (receipt-confirmed knownHolders) already stop
+   * us re-offering to a peer that HAS the packet, the only job left is to
+   * avoid hammering a peer that never acknowledged. One contact cycle is
+   * enough; 30-60s of silence toward a neighbour that may simply have lost a
+   * receipt is pure delay on life-critical traffic.
+   */
+  PEER_RETRY_MS: 5_000,
+  /**
+   * Records pushed BEFORE the peer's inventory arrives.
+   *
+   * Waiting for reconciliation costs two extra round trips on top of connect,
+   * discovery and MTU -- and an SOS is the one thing that must not wait for a
+   * bookkeeping exchange. Only priority <= RESPONSE_CONTROL is eligible, so at
+   * most this many records per session can be redundant, and only ever
+   * life-critical ones.
+   */
+  EAGER_PUSH_MAX_RECORDS: 4,
+  /**
+   * How long the initiator holds a session open after its last push, waiting
+   * for the peer's LINK_RECEIPTs.
+   *
+   * It used to close the instant pushOffers returned. sendRecord resolving only
+   * means the ATT write completed, so the peer's receipts were still in flight
+   * and were lost with the link -- which left knownHolders unpopulated and made
+   * this node re-offer the same packets to the same peer on the next contact.
+   * Well inside IDLE_TIMEOUT_MS and MAX_DURATION_MS.
+   */
+  RECEIPT_GRACE_MS: 1_500,
+  /**
    * A KNOWN peer is reconciled at least this often, even when nothing appears
    * to have changed.
    *
