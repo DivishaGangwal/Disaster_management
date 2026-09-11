@@ -26,7 +26,7 @@ import {
   type DiagnosticEvent,
   STORAGE,
 } from '@dsm/contracts';
-import { buildCheckinResponse, buildResponderState, buildSosCancel, buildSosCreate, buildSosUpdate, decodePacket, floatToE7, newNodeToken, newSourceId, toEpochS } from '@dsm/codec';
+import { buildCheckinResponse, buildResponderState, buildSosCancel, buildSosCreate, buildSosUpdate, decodePacket, fitText, floatToE7, newNodeToken, newSourceId, toEpochS } from '@dsm/codec';
 import { MemoryEventSink } from '@dsm/store';
 import { createNativeTransport, createNativeWavePxAudioInput, requestNativeWavePxPermission } from '@dsm/android-radio-bridge';
 import { HttpGatewayClient } from '@dsm/gateway-client';
@@ -401,24 +401,37 @@ class MobileController {
     const state = useAppStore.getState();
     const existing = state.activeIncidentId;
     const location = await bestEffortLocation();
+    const requestedNote = draft.shortNote ?? '';
     let result;
+    let noteTruncated = false;
     if (existing) {
       this.sequence += 1;
-      const packet = buildSosUpdate(context(runtime), existing, this.sequence, boundedSeverity(draft.severity), {
-        category: boundedCategory(draft.category), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
-        mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))), ...(draft.injured !== undefined ? { injured: draft.injured } : {}),
-        ...(draft.shortNote ? { shortNote: draft.shortNote } : {}), ...(location ? { location } : {}),
-      });
-      result = await runtime.engine.createLocal(packet, existing);
+      // The note shares the 180-byte payload budget with everything else here,
+      // and Devanagari costs 3 bytes a character -- so ask the encoder how much
+      // fits instead of guessing. Before this, an over-budget note threw a
+      // RangeError out of the builder, BEFORE validation, and the whole SOS
+      // update was lost rather than merely shortened.
+      const fitted = fitText(requestedNote, (note) =>
+        buildSosUpdate(context(runtime), existing, this.sequence, boundedSeverity(draft.severity), {
+          category: boundedCategory(draft.category), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
+          mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))), ...(draft.injured !== undefined ? { injured: draft.injured } : {}),
+          ...(note ? { shortNote: note } : {}), ...(location ? { location } : {}),
+        }),
+      );
+      noteTruncated = fitted.truncated;
+      result = await runtime.engine.createLocal(fitted.value, existing);
     } else {
       const incidentId = `INC-${Date.now().toString(36).toUpperCase()}-${runtime.engine.nodeToken}`;
-      const packet = buildSosCreate(context(runtime), {
-        incidentId, category: boundedCategory(draft.category), severity: boundedSeverity(draft.severity), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
-        injured: Math.max(0, Math.min(999, Math.trunc(draft.injured ?? 0))), mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))),
-        location: location ?? { source: LocationSource.UNKNOWN, ageS: 0 }, replyCapabilities: ReplyCapability.TIER1_BLE,
-        ...(draft.shortNote ? { shortNote: draft.shortNote } : {}), ...(draft.language ? { language: draft.language } : {}),
-      });
-      result = await runtime.engine.createLocal(packet, incidentId);
+      const fitted = fitText(requestedNote, (note) =>
+        buildSosCreate(context(runtime), {
+          incidentId, category: boundedCategory(draft.category), severity: boundedSeverity(draft.severity), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
+          injured: Math.max(0, Math.min(999, Math.trunc(draft.injured ?? 0))), mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))),
+          location: location ?? { source: LocationSource.UNKNOWN, ageS: 0 }, replyCapabilities: ReplyCapability.TIER1_BLE,
+          ...(note ? { shortNote: note } : {}), ...(draft.language ? { language: draft.language } : {}),
+        }),
+      );
+      noteTruncated = fitted.truncated;
+      result = await runtime.engine.createLocal(fitted.value, incidentId);
       if (result.accepted) state.setActiveIncidentId(incidentId);
     }
     if (!result.validation.ok) throw new Error(result.validation.reason);
@@ -429,7 +442,7 @@ class MobileController {
     await runtime.relay.refreshAdvertisement();
     await this.refresh(runtime);
     void this.syncGateway(false);
-    return result;
+    return { ...result, noteTruncated };
   }
 
   async cancelSos() {

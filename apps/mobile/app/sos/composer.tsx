@@ -11,6 +11,7 @@ import { useAppStore } from '@/store/useAppStore';
 import { icons } from '@/constants/icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { mobileController } from '@/src/services/mobile-controller';
+import { FIELD_LIMITS } from '@dsm/contracts';
 
 const categories = ['Medical Emergency', 'Trapped', 'Building Fire', 'Flooding', 'Violence', 'Structural Collapse', 'Missing Person', 'Other'];
 const mobilityOptions = ['Mobile (Can walk)', 'Limited mobility', 'Immobile', 'Trapped', 'Unknown'];
@@ -39,6 +40,13 @@ export default function SosComposerScreen() {
   const [showLangPicker, setShowLangPicker] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // UTF-8 bytes, because that is what the packet budget is measured in. The
+  // input used to be capped with maxLength={64}, which counts UTF-16 units:
+  // 64 bytes of English but 192 bytes of Hindi or Marathi. Over budget the
+  // encoder threw BEFORE validation and the SOS was never created at all.
+  const noteBytes = new TextEncoder().encode(note).length;
+  const noteOverBudget = noteBytes > FIELD_LIMITS.SHORT_NOTE_BYTES;
+
   const CloseIcon = icons.close;
   const BroadcastIcon = icons.relay;
   const ChevronIcon = icons.chevronDown;
@@ -53,7 +61,7 @@ export default function SosComposerScreen() {
     }
     setSaving(true);
     try {
-      await mobileController.saveSos({
+      const outcome = await mobileController.saveSos({
         category: selectedCategory,
         severity,
         peopleTotal: peopleCount,
@@ -63,9 +71,15 @@ export default function SosComposerScreen() {
         language: languageTags[langIdx] ?? 'en',
       });
       setHasActiveSos(true);
-      Alert.alert('SOS Broadcasted', 'Saved on this phone and eligible for nearby relay.', [
-        { text: 'View status', onPress: () => router.replace('/sos/active') },
-      ]);
+      Alert.alert(
+        'SOS Broadcasted',
+        outcome.noteTruncated
+          ? 'Saved and eligible for nearby relay. Your note was shortened to fit one mesh packet.'
+          : 'Saved on this phone and eligible for nearby relay.',
+        [
+          { text: 'View status', onPress: () => router.replace('/sos/active') },
+        ],
+      );
     } catch (reason) {
       Alert.alert('SOS not saved', reason instanceof Error ? reason.message : String(reason));
     } finally { setSaving(false); }
@@ -176,17 +190,33 @@ export default function SosComposerScreen() {
           </View>
         )}
 
-        {/* Short Note */}
-        <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 8 }}>SHORT NOTE (OPTIONAL)</Text>
+        {/* Short Note -- budgeted in BYTES, not characters. Devanagari costs
+            3 bytes per character, so a character cap is wrong for two of the
+            three languages this screen offers. */}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '800', letterSpacing: 1 }}>SHORT NOTE (OPTIONAL)</Text>
+          <Text
+            accessibilityLabel={`${noteBytes} of ${FIELD_LIMITS.SHORT_NOTE_BYTES} bytes used`}
+            style={{ color: noteOverBudget ? '#FFB300' : '#64748B', fontSize: 11, fontWeight: '700' }}
+          >
+            {noteBytes}/{FIELD_LIMITS.SHORT_NOTE_BYTES}
+          </Text>
+        </View>
         <TextInput
           accessibilityLabel="Short SOS note, optional"
+          accessibilityHint="Kept short so it fits one mesh packet. Longer notes are shortened, never dropped."
           value={note}
           onChangeText={setNote}
-          maxLength={64}
+          multiline
           placeholder="Building fire spread to 2nd floor."
           placeholderTextColor="#64748B"
-          style={{ backgroundColor: '#0D1424', borderRadius: 9, borderWidth: 1, borderColor: '#1E293B', paddingHorizontal: 16, paddingVertical: 14, color: '#F8FAFC', fontSize: 15, marginBottom: 20 }}
+          style={{ backgroundColor: '#0D1424', borderRadius: 9, borderWidth: 1, borderColor: noteOverBudget ? '#FFB300' : '#1E293B', paddingHorizontal: 16, paddingVertical: 14, color: '#F8FAFC', fontSize: 15, marginBottom: noteOverBudget ? 6 : 20, minHeight: 48 }}
         />
+        {noteOverBudget && (
+          <Text style={{ color: '#FFB300', fontSize: 12, marginBottom: 20 }}>
+            Too long for one mesh packet. It will be shortened to fit -- your SOS still goes out.
+          </Text>
+        )}
 
         {/* Language dropdown */}
         <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 8 }}>LANGUAGE</Text>
