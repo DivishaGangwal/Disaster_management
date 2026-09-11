@@ -100,6 +100,14 @@ export const FIELD_LIMITS = {
   MAX_INJURED: 999,
   MAX_CHILDREN: 999,
   MAX_HELP_CATEGORIES: 6,
+  /**
+   * Widest accepted prepared-phrase id.
+   *
+   * Deliberately far above what any build ships: the id is protocol vocabulary
+   * resolved LOCALLY, so a handset must accept and relay an id it cannot render
+   * rather than rejecting a life-critical packet over a label it does not know.
+   */
+  MAX_PREPARED_PHRASE_ID: 255,
   MAX_LANGUAGE_PREFERENCES: 3,
   MAX_ROUTE_IDS_PER_HAZARD: 8,
   MAX_RESPONSE_OPTIONS: 8,

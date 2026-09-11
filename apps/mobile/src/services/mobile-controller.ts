@@ -50,6 +50,8 @@ export interface SosDraft {
   injured?: number;
   mobility: number;
   shortNote?: string;
+  /** Two bytes on the wire; each receiver renders it in their own language. */
+  preparedPhraseId?: number;
   language?: string;
 }
 
@@ -415,7 +417,9 @@ class MobileController {
         buildSosUpdate(context(runtime), existing, this.sequence, boundedSeverity(draft.severity), {
           category: boundedCategory(draft.category), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
           mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))), ...(draft.injured !== undefined ? { injured: draft.injured } : {}),
-          ...(note ? { shortNote: note } : {}), ...(location ? { location } : {}),
+          ...(note ? { shortNote: note } : {}),
+          ...(draft.preparedPhraseId !== undefined ? { preparedPhraseId: draft.preparedPhraseId } : {}),
+          ...(location ? { location } : {}),
         }),
       );
       noteTruncated = fitted.truncated;
@@ -427,7 +431,9 @@ class MobileController {
           incidentId, category: boundedCategory(draft.category), severity: boundedSeverity(draft.severity), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
           injured: Math.max(0, Math.min(999, Math.trunc(draft.injured ?? 0))), mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))),
           location: location ?? { source: LocationSource.UNKNOWN, ageS: 0 }, replyCapabilities: ReplyCapability.TIER1_BLE,
-          ...(note ? { shortNote: note } : {}), ...(draft.language ? { language: draft.language } : {}),
+          ...(note ? { shortNote: note } : {}),
+          ...(draft.preparedPhraseId !== undefined ? { preparedPhraseId: draft.preparedPhraseId } : {}),
+          ...(draft.language ? { language: draft.language } : {}),
         }),
       );
       noteTruncated = fitted.truncated;
@@ -622,6 +628,10 @@ class MobileController {
       severity: incident.severity,
       ...(incident.peopleTotal !== undefined ? { peopleTotal: incident.peopleTotal } : {}),
       ...(incident.injured !== undefined ? { injured: incident.injured } : {}),
+      // Both were reduced from the packet and then dropped here, which is why
+      // a note sent from one handset was never visible on any other.
+      ...(incident.shortNote !== undefined ? { shortNote: incident.shortNote } : {}),
+      ...(incident.preparedPhraseId !== undefined ? { preparedPhraseId: incident.preparedPhraseId } : {}),
       updatedAtS: incident.updatedAtS,
     }));
     if (JSON.stringify(state.runtimeIncidents) !== JSON.stringify(newIncidents)) {

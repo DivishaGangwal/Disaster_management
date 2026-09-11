@@ -8,12 +8,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppStore, type ResponderWorkflowState as Status } from '@/store/useAppStore';
 import { mobileController } from '@/src/services/mobile-controller';
 import { e7ToFloat } from '@dsm/codec';
+import { preparedPhraseText } from '@/data/preparedPhrases';
 
 export default function ResponderIncidentScreen() {
   const router = useRouter();
-  const { runtimeIncidents, mapObjects, selectedIncidentId, responderWorkflow, setResponderWorkflowState } = useAppStore();
+  const { runtimeIncidents, mapObjects, selectedIncidentId, responderWorkflow, setResponderWorkflowState, language } = useAppStore();
   const status: Status = selectedIncidentId ? responderWorkflow[selectedIncidentId] ?? 'pending' : 'pending';
   const incident = runtimeIncidents.find((item) => item.id === selectedIncidentId);
+  // The phrase id is language-neutral, so it renders in THIS responder's
+  // language whatever the reporter's handset was set to. An id from a newer
+  // build resolves to undefined; the free-text note is the fallback.
+  const phrase = preparedPhraseText(incident?.preparedPhraseId, language);
   const incidentMapObject = mapObjects.find((item) => item.objectId === selectedIncidentId);
 
   const ArrowLeftIcon = icons.arrowLeft;
@@ -75,6 +80,27 @@ export default function ResponderIncidentScreen() {
               <Text style={{ color: '#64748B', fontSize: 11, marginTop: 6 }}>{incident ? ageLabel(incident.updatedAtS) : 'No timestamp'}</Text>
             </View>
           </View>
+
+          {/* What the reporter actually said. Both of these reached the packet
+              and the incident reducer already, and were then dropped on the way
+              into the store -- so nothing on any receiving handset displayed
+              them. */}
+          {(phrase || incident?.shortNote) && (
+            <View style={{ backgroundColor: 'rgba(255, 0, 85, 0.08)', borderColor: 'rgba(255, 0, 85, 0.25)', borderWidth: 1, borderRadius: 10, padding: 12, marginTop: 12 }}>
+              <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 6 }}>REPORTED</Text>
+              {phrase ? (
+                <Text accessibilityLabel={`Reported phrase. ${phrase}`} style={{ color: '#F8FAFC', fontSize: 15, fontWeight: '800' }}>{phrase}</Text>
+              ) : null}
+              {incident?.shortNote ? (
+                <Text
+                  accessibilityLabel={`Reporter note. ${incident.shortNote}`}
+                  style={{ color: '#CBD5E1', fontSize: 14, marginTop: phrase ? 6 : 0 }}
+                >
+                  {incident.shortNote}
+                </Text>
+              ) : null}
+            </View>
+          )}
 
           {/* Info Rows matching reference exact layout */}
           <View style={{ gap: 10, paddingTop: 4 }}>

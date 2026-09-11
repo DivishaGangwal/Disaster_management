@@ -12,10 +12,13 @@ import { icons } from '@/constants/icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { mobileController } from '@/src/services/mobile-controller';
 import { FIELD_LIMITS } from '@dsm/contracts';
+import { preparedPhrases, preparedPhraseText } from '@/data/preparedPhrases';
 
 const categories = ['Medical Emergency', 'Trapped', 'Building Fire', 'Flooding', 'Violence', 'Structural Collapse', 'Missing Person', 'Other'];
 const mobilityOptions = ['Mobile (Can walk)', 'Limited mobility', 'Immobile', 'Trapped', 'Unknown'];
 const languages = ['English', 'Hindi', 'Marathi'];
+/** Wire tags for `languages`, same order. Also selects which prepared-phrase translation the picker shows. */
+const languageTags = ['en', 'hi', 'mr'];
 
 const sevLevels = [
   { label: 'Low', num: '1', bg: 'rgba(100, 116, 139, 0.2)', color: '#64748B' },
@@ -34,6 +37,7 @@ export default function SosComposerScreen() {
   const [injuredCount, setInjuredCount] = useState(1);
   const [mobilityIdx, setMobilityIdx] = useState(1);
   const [note, setNote] = useState('');
+  const [phraseId, setPhraseId] = useState<number | undefined>(undefined);
   const [langIdx, setLangIdx] = useState(0);
   const [showCatPicker, setShowCatPicker] = useState(false);
   const [showMobilityPicker, setShowMobilityPicker] = useState(false);
@@ -53,7 +57,6 @@ export default function SosComposerScreen() {
 
   const handleConfirm = async () => {
     const mobilityWire = [1, 2, 3, 4, 0];
-    const languageTags = ['en', 'hi', 'mr'];
     if (saving) return;
     if (injuredCount > peopleCount) {
       Alert.alert('Check the counts', 'Injured people cannot exceed the total people involved.');
@@ -68,6 +71,7 @@ export default function SosComposerScreen() {
         injured: injuredCount,
         mobility: mobilityWire[mobilityIdx] ?? 0,
         shortNote: note.trim() || undefined,
+        preparedPhraseId: phraseId,
         language: languageTags[langIdx] ?? 'en',
       });
       setHasActiveSos(true);
@@ -189,6 +193,33 @@ export default function SosComposerScreen() {
             ))}
           </View>
         )}
+
+        {/* Quick phrase -- TWO BYTES on the wire, and language-neutral: the
+            responder's handset renders the id in THEIR language, which free
+            text can never do. Labels here follow the language chosen below. */}
+        <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 8 }}>QUICK PHRASE (OPTIONAL)</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}>
+          {preparedPhrases.map((phrase) => {
+            const selected = phraseId === phrase.id;
+            const label = preparedPhraseText(phrase.id, languageTags[langIdx]) ?? '';
+            return (
+              <TouchableOpacity
+                key={phrase.id}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityState={{ selected }}
+                onPress={() => setPhraseId(selected ? undefined : phrase.id)}
+                style={{
+                  backgroundColor: selected ? 'rgba(255, 0, 85, 0.18)' : '#0D1424',
+                  borderColor: selected ? '#FF0055' : '#1E293B',
+                  borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10, minHeight: 44, justifyContent: 'center',
+                }}
+              >
+                <Text style={{ color: selected ? '#FF0055' : '#94A3B8', fontSize: 13, fontWeight: selected ? '800' : '600' }}>{label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
         {/* Short Note -- budgeted in BYTES, not characters. Devanagari costs
             3 bytes per character, so a character cap is wrong for two of the
