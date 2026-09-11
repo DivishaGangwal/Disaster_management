@@ -19,3 +19,7 @@ The visual language, font, MapLibre renderer, OSM basemap, navigation controls, 
 Source: https://github.com/geohacker/india (district/india_district.geojson and state/india_state.geojson), retrieved 2026-09-10. Historical dataset: 594 district features, 35 state/UT features. These are NOT current official boundaries. Simplified at 0.005 degrees for responsive UI testing; original source properties retained. Source repository provides provenance/licensing context; review upstream terms before redistribution or production use. Administrative and coastline shapes are illustrative, not authoritative. City/municipal boundaries are not included. The slider does not automatically switch administrative level: explicit modes make the test behavior inspectable.
 
 Boundary data is bundled locally. The OSM basemap needs internet; selection and filtering remain available without map tiles. No geocoding or production services are used.
+
+## Multiple coverage areas
+
+Use **+ Add point**, then click the map or choose a city preset. Select an area row or its numbered pin to edit its name, radius, and boundary mode independently. Drag a numbered pin to move that centre. Each area has an enable checkbox and a remove button (one area is retained). Disabled areas keep a dimmed pin for editing but contribute no coverage or reports. The feed defaults to the union of all enabled areas; overlapping reports appear once. Use **Selected area only** to inspect one enabled area. Settings are held in memory and reset on refresh.
