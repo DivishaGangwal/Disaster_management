@@ -1,6 +1,6 @@
 /** Responder incident evidence and monotonic workflow controls. */
 
-import React, { useState } from 'react';
+import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { icons } from '@/constants/icons';
@@ -11,29 +11,21 @@ import { e7ToFloat } from '@dsm/codec';
 
 export default function ResponderIncidentScreen() {
   const router = useRouter();
-  const { runtimeIncidents, mapObjects, selectedIncidentId, responderWorkflow, setResponderWorkflowState, setNavigationDestinationObjectId } = useAppStore();
+  const { runtimeIncidents, mapObjects, selectedIncidentId, responderWorkflow, setResponderWorkflowState } = useAppStore();
   const status: Status = selectedIncidentId ? responderWorkflow[selectedIncidentId] ?? 'pending' : 'pending';
   const incident = runtimeIncidents.find((item) => item.id === selectedIncidentId);
   const incidentMapObject = mapObjects.find((item) => item.objectId === selectedIncidentId);
-  const [transitioning, setTransitioning] = useState(false);
 
   const ArrowLeftIcon = icons.arrowLeft;
 
   const transition = async (next: Exclude<Status, 'pending'>, msg: string) => {
-    if (transitioning) return;
-    setTransitioning(true);
     try {
       await mobileController.responderTransition(next);
       if (selectedIncidentId) setResponderWorkflowState(selectedIncidentId, next);
-      if (next === 'accepted' && incidentMapObject?.latE7 !== undefined && incidentMapObject.lonE7 !== undefined) {
-        setNavigationDestinationObjectId(incidentMapObject.objectId);
-        router.replace('/(tabs)/map');
-      } else {
-        Alert.alert('Status saved', `${msg}. The packet was saved locally and is eligible for relay.`);
-      }
+      Alert.alert('Status saved', `${msg}. The packet was saved locally and is eligible for relay.`);
     } catch (reason) {
       Alert.alert('Status not saved', reason instanceof Error ? reason.message : String(reason));
-    } finally { setTransitioning(false); }
+    }
   };
 
   return (
@@ -117,23 +109,6 @@ export default function ResponderIncidentScreen() {
           </View>
         </View>
 
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel="Navigate from my location to this incident using roads"
-          onPress={() => {
-            if (!incidentMapObject || incidentMapObject.latE7 === undefined || incidentMapObject.lonE7 === undefined) {
-              Alert.alert('No coordinate available', 'This incident does not include a usable location.');
-              return;
-            }
-            setNavigationDestinationObjectId(incidentMapObject.objectId);
-            router.push('/(tabs)/map');
-          }}
-          style={{ minHeight: 50, marginBottom: 18, backgroundColor: '#00F2FE', borderRadius: 6, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 }}
-        >
-          <icons.navigation size={17} color="#050811" />
-          <Text style={{ color: '#050811', fontSize: 14, fontWeight: '900' }}>ROUTE TO THIS PERSON</Text>
-        </TouchableOpacity>
-
         {/* Section Title */}
         <Text style={{ color: '#F8FAFC', fontSize: 15, fontWeight: '800', marginBottom: 12 }}>
           Your Actions
@@ -148,9 +123,9 @@ export default function ResponderIncidentScreen() {
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Accept this incident assignment"
-              accessibilityState={{ disabled: transitioning || status !== 'pending', busy: transitioning }}
+              accessibilityState={{ disabled: status !== 'pending' }}
               onPress={() => void transition('accepted', 'Assignment accepted')}
-              disabled={transitioning || status !== 'pending'}
+              disabled={status !== 'pending'}
               activeOpacity={0.8}
               style={{
                 flex: 1,
@@ -172,9 +147,9 @@ export default function ResponderIncidentScreen() {
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Decline this incident assignment"
-              accessibilityState={{ disabled: transitioning || status !== 'pending', busy: transitioning }}
+              accessibilityState={{ disabled: status !== 'pending' }}
               onPress={() => void transition('declined', 'Assignment declined')}
-              disabled={transitioning || status !== 'pending'}
+              disabled={status !== 'pending'}
               activeOpacity={0.8}
               style={{
                 flex: 1,
@@ -199,7 +174,7 @@ export default function ResponderIncidentScreen() {
             accessibilityLabel="Mark this incident en route"
             accessibilityState={{ disabled: status !== 'accepted' && status !== 'en-route' }}
             onPress={() => void transition('en-route', 'Marked en route')}
-            disabled={transitioning || (status !== 'accepted' && status !== 'en-route')}
+            disabled={status !== 'accepted' && status !== 'en-route'}
             activeOpacity={0.8}
             style={{
               backgroundColor: 'rgba(14, 165, 233, 0.15)',
@@ -224,7 +199,7 @@ export default function ResponderIncidentScreen() {
             accessibilityLabel="Mark arrival at the incident"
             accessibilityState={{ disabled: status !== 'en-route' && status !== 'arrived' }}
             onPress={() => void transition('arrived', 'Marked arrived')}
-            disabled={transitioning || (status !== 'en-route' && status !== 'arrived')}
+            disabled={status !== 'en-route' && status !== 'arrived'}
             activeOpacity={0.8}
             style={{
               backgroundColor: 'rgba(217, 119, 6, 0.15)',
@@ -248,7 +223,7 @@ export default function ResponderIncidentScreen() {
             accessibilityLabel="Resolve this incident"
             accessibilityState={{ disabled: status !== 'arrived' && status !== 'resolved' }}
             onPress={() => void transition('resolved', 'Incident resolved')}
-            disabled={transitioning || (status !== 'arrived' && status !== 'resolved')}
+            disabled={status !== 'arrived' && status !== 'resolved'}
             activeOpacity={0.8}
             style={{
               backgroundColor: 'rgba(13, 148, 136, 0.15)',
@@ -272,7 +247,7 @@ export default function ResponderIncidentScreen() {
             accessibilityLabel="Send my current responder location"
             accessibilityState={{ disabled: status !== 'accepted' && status !== 'en-route' }}
             onPress={() => void transition('en-route', 'En-route location update saved')}
-            disabled={transitioning || (status !== 'accepted' && status !== 'en-route')}
+            disabled={status !== 'accepted' && status !== 'en-route'}
             activeOpacity={0.8}
             style={{
               backgroundColor: 'rgba(147, 51, 234, 0.15)',
