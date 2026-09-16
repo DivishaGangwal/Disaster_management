@@ -305,6 +305,13 @@ export class IncidentReducer {
     const payload = packet.payload as Record<string, unknown>;
     const direct = stringOf(payload['incidentId']);
     if (direct) return direct;
+    // KNOWN BUG (left for now): a LINK_RECEIPT carries forPacketId, never an
+    // incidentId, so this always returns undefined for receipts and apply()
+    // exits before its LINK_RECEIPT branch. delivery.distinctPeerReceipts is
+    // therefore always 0, and the victim's "copied to a nearby phone" step in
+    // sos/active.tsx never completes -- even with every neighbour confirmed.
+    // The persisted source of truth already exists: the distinct knownHolders
+    // on this incident's own packets' custody records.
     if (packet.header.type === MessageType.LINK_RECEIPT) return undefined;
     if (packet.header.type === MessageType.BACKEND_ACKNOWLEDGEMENT) return stringOf(payload['incidentId']);
     return undefined;

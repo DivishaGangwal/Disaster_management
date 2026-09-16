@@ -185,6 +185,18 @@ export class DefaultPolicyEngine implements PolicyEngine {
       // -- two peers that received the same real traffic ended up holding
       // DIFFERENT receipt sets, so their inventory hints disagreed and the
       // session skip stopped firing. Still stored, for the diagnostics trail.
+      //
+      // KNOWN CAVEAT -- STORAGE (accepted for demo scale): a stored receipt keeps
+      // its RESPONSE_CONTROL priority, so eviction treats it like SOS traffic
+      // and never removes it; it lives for the default 2h retention. Under
+      // storage pressure receipts push out hazards and shelters, and once only
+      // protected packets remain the store refuses new non-critical packets and
+      // keeps growing past STORAGE.MAX_STORED_PACKETS for receipts (measured:
+      // 2000 receipts evicted 2000 hazards; 500 more took the store to 2500).
+      // Harmless with <= 5 neighbours (~400 forwarded packets in 2h to fill it).
+      // The receipt has already done its job in recordLinkReceipt before this
+      // point, so the fix is to consume it in the relay loop like
+      // HELLO/INVENTORY and never store it.
       relay = 'never';
       relayReason = PolicyReason.NOT_UPLOAD_ELIGIBLE;
     } else if (type === MessageType.FILE_FRAGMENT || type === MessageType.FILE_MANIFEST) {

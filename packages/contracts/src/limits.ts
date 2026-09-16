@@ -191,6 +191,8 @@ export const SESSION = {
    * life-critical ones.
    */
   EAGER_PUSH_MAX_RECORDS: 4,
+  // CAVEAT: this caps records per SESSION, not duplicates per packet. See
+  // RelayLoop.pushEager for the measured duplicate wave at each forced resync.
   /**
    * How long the initiator holds a session open after its last push, waiting
    * for the peer's LINK_RECEIPTs.
@@ -214,6 +216,10 @@ export const SESSION = {
    * time against the alternative of a permanently stuck packet.
    */
   FORCED_RESYNC_MS: 30_000,
+  // CAVEAT: each resync reconnects pairs that already hold the same packets,
+  // and the early push then re-sends life-critical packets both ways (measured:
+  // 20 duplicate SOS sends across 6 fully connected phones, once, at ~+30s).
+  // Raising this value delays that wave; it does not remove it.
   /** Backoff after a failed session, before jitter. */
   BACKOFF_BASE_MS: 2_000,
   BACKOFF_MAX_MS: 60_000,

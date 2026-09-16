@@ -724,6 +724,43 @@ export class RelayLoop {
    * them. A packet the peer already holds is answered with a
    * REJECTED_DUPLICATE receipt, which marks them a holder, so the waste is at
    * most one copy per packet per peer and never repeats.
+   *
+   * KNOWN CAVEAT -- DUPLICATE SENDS. Accepted for demo scale (<= 5 neighbours);
+   * revisit before any real crowd deployment.
+   *
+   * Because this push deliberately ignores the peer's inventory, it re-sends to
+   * any neighbour this node has not personally seen take the packet. Two
+   * situations trigger that routinely:
+   *
+   *   1. SESSION.FORCED_RESYNC_MS. Phones that each got the SOS from a THIRD
+   *      phone never learn about each other. When the 30s resync reconnects
+   *      them, BOTH sides push the SOS here (this runs on the dialler in
+   *      runSession AND on the accepting side in absorbHello): two duplicates
+   *      per pair.
+   *   2. Overlapping sessions. B and C dial D at the same moment and both push;
+   *      D, as the accepting side of C's session, can push it straight back
+   *      to C (observed: D -> C at hop 3).
+   *
+   * Measured, 6 phones all in range, one life-critical SOS:
+   *     +0s   5 sends   (A to each neighbour -- the minimum)
+   *     +29s 20 sends   (the resync wave; every one a duplicate)
+   *     then silence through +100s.
+   * 25 transmissions to deliver 5. Linear in packet count, NOT a flood: a
+   * duplicate is never forwarded, the DUPLICATE receipt blocks that pair for
+   * good (gate 2), and the sends ride on sessions that happen anyway.
+   *
+   * The real risk is REACH at crowd scale, not traffic. A duplicate consumes a
+   * copy and is not refunded (see afterReceipt), so a phone with more than
+   * CLASS_BUDGETS.CRITICAL.copyBudget (12) neighbours can spend its whole
+   * budget at one resync on phones that already hold the SOS, and have nothing
+   * left for someone who walks into range later.
+   *
+   * Fixes considered, not applied:
+   *   - push early only from the dialling side            (measured 25 -> 15)
+   *   - skip the early push for packets this node has held longer than
+   *     ~FORCED_RESYNC_MS, so resync sessions use the inventory-filtered push
+   *     (removes the +29s wave; first delivery is unchanged)
+   *   - refund the copy on a REJECTED_DUPLICATE receipt   (protects reach)
    */
   private async pushEager(sessionId: string, peerToken: string): Promise<void> {
     if (this.eagerPushed.has(sessionId)) return;

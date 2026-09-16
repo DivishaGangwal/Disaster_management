@@ -298,6 +298,13 @@ export function afterReceipt(
   // ACCEPTED and REJECTED_DUPLICATE both mean the peer HOLDS it -- a duplicate
   // is a packet it had already stored -- so both make it a genuine holder and
   // re-offering would only waste a session.
+  //
+  // KNOWN CAVEAT (accepted for demo scale): a DUPLICATE keeps the copy that
+  // afterOffer already spent, even though no new replication happened. The
+  // early push produces duplicates routinely (see RelayLoop.pushEager), so with
+  // more than copyBudget neighbours a phone can exhaust its budget on phones
+  // that already hold the packet. Refunding here, as REJECTED_FULL does below,
+  // is the one-line fix if reach ever matters more than this bound.
   if (result === LinkReceiptResult.ACCEPTED || result === LinkReceiptResult.REJECTED_DUPLICATE) {
     return {
       ...seen,

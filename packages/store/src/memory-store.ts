@@ -187,7 +187,10 @@ export class MemoryPacketRepository implements PacketRepository {
     const candidates = [...this.slots.values()]
       .filter((slot) => {
         const p = slot.stored.packet.header.priority;
-        if (p <= Priority.RESPONSE_CONTROL) return false; // protect critical traffic
+        // Protect critical traffic. CAVEAT: LINK_RECEIPT is also RESPONSE_CONTROL,
+        // so stored receipts inherit this protection -- see the LINK_RECEIPT
+        // storage note in the policy engine.
+        if (p <= Priority.RESPONSE_CONTROL) return false;
         if (slot.custody.state === 'created-locally') return false; // protect own packets
         return true;
       })
