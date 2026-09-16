@@ -89,6 +89,25 @@ export class RelayLoop {
    */
   private readonly pendingReceipts = new Map<string, Set<string>>();
   private readonly closeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /**
+   * True when this node has stored a new RELAYABLE packet since it last
+   * published its advertisement.
+   *
+   * WHY: a packet received over the radio used to change queueEpoch and
+   * inventoryHint in memory and leave the ON-AIR advertisement untouched. The
+   * controller repeats the last published bytes, so neighbours kept seeing the
+   * old epoch and hint and concluded nothing had changed. Whenever the peer
+   * held the lower token -- so it was the one expected to dial -- it skipped the
+   * contact, and this node never dialled either. Measured: a three-phone chain
+   * whose relay held the higher token took ~29s for the second hop, rescued
+   * only by SESSION.FORCED_RESYNC_MS. Token order is random, so that was about
+   * half of all hops.
+   *
+   * Republished once, when the session that delivered the packet has ended,
+   * rather than per record: a push can insert dozens of records and every
+   * republish is a stop/start of the radio advertiser.
+   */
+  private advertisementDirty = false;
   /** REL-007: earliest next connection attempt per peer, from backoffMs(). */
   private readonly nextAttemptAtMs = new Map<string, number>();
   /**
@@ -184,6 +203,7 @@ export class RelayLoop {
     this.pendingReceipts.clear();
     for (const timer of this.closeTimers.values()) clearTimeout(timer);
     this.closeTimers.clear();
+    this.advertisementDirty = false;
     await this.options.adapter.stopRelay();
     this.options.engine.events.emit({
       category: EventCategory.RELAY_LIFECYCLE,
@@ -195,6 +215,13 @@ export class RelayLoop {
 
   get isRunning(): boolean {
     return this.running;
+  }
+
+  /** Publishes the advertisement if a relayable packet arrived since the last one. */
+  private async flushAdvertisement(): Promise<void> {
+    if (!this.advertisementDirty) return;
+    this.advertisementDirty = false;
+    await this.refreshAdvertisement();
   }
 
   /** Republishes the advertisement when the queue epoch changes. */
@@ -418,7 +445,16 @@ export class RelayLoop {
           }
         }
 
+        if (result.storeOutcome === 'inserted' && result.policy && result.policy.relay !== 'never') {
+          this.advertisementDirty = true;
+        }
+
         this.sessions.get(event.sessionId)?.recordAcknowledged(event.atMs);
+
+        // Handlers are not awaited in order, so the session may already have
+        // been closed while this ingest was running. If it has, nothing else
+        // will publish the change -- do it here.
+        if (!this.sessions.has(event.sessionId)) await this.flushAdvertisement();
         break;
       }
 
@@ -445,6 +481,11 @@ export class RelayLoop {
         const closeTimer = this.closeTimers.get(event.sessionId);
         if (closeTimer) clearTimeout(closeTimer);
         this.closeTimers.delete(event.sessionId);
+
+        // Anything relayable that arrived on this session is now in the queue.
+        // Tell the neighbourhood, or whichever of them is due to dial us will
+        // read the old advertisement and skip.
+        await this.flushAdvertisement();
 
         // Feed the routing score's link-reliability term (02-... "link
         // reliability from recent sessions"). A clean close or a peer-initiated

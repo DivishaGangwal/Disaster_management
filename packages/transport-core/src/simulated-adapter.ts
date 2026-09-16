@@ -249,6 +249,21 @@ export class SimulatedTransportAdapter implements TransportAdapter {
     this.setRelayState('stopped');
   }
 
+  /**
+   * Re-emits the LAST PUBLISHED advertisement, unchanged.
+   *
+   * This is what a real Bluetooth controller does between publishes: it keeps
+   * transmitting the bytes it was last given. updateDiscoverySummary() is the
+   * only thing that recomputes them. A harness that republishes on every step
+   * hides any bug where a node forgets to publish a change.
+   */
+  rebroadcast(): void {
+    if (!this.summary) return;
+    if (this.relayState === 'advertising-scanning' || this.relayState === 'session-active') {
+      this.medium.broadcastDiscovery(this.nodeToken, this.summary);
+    }
+  }
+
   async updateDiscoverySummary(summary: DiscoverySummary): Promise<void> {
     this.summary = summary;
     if (this.relayState === 'advertising-scanning' || this.relayState === 'session-active') {
