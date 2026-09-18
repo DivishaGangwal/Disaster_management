@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { DEPLOYMENT, TIME, type CampaignState } from '@dsm/contracts';
+import { DEPLOYMENT, TIME, type CampaignState, type HazardTypeValue } from '@dsm/contracts';
 import { e7ToFloat, floatToE7 } from './coordinates';
 import { api, type CampaignDraftInput } from './api';
 import { decodeBase64, encodeBase64, Tier2AudioLink } from './audio-link';
 import { OperationsMap } from './OperationsMap';
 import { PublishWorkspace } from './PublishWorkspace';
+import { CoverageFilterBar, AREA_COLORS, type CoverageStats } from './CoverageFilterBar';
 import { DataInspector } from './DataInspector';
+import { coverage, withinAreas } from './coverage.js';
+import type { CoverageArea, CoverageAreaWithGeometry } from './coverage.js';
 import { isCentre, isOperationallyUsable, operationalVerdict } from './operational-status';
-import type { Campaign, DecodedMapOperation, GatewayAudit, Incident, OperatorSession, Overview, PacketStreamItem, RegionalRecord, Responder, SectionKey } from './types';
+import { directionLabel, kindGlyph, shortId } from './formatters';
+import type { AuditRecord, Campaign, DecodedMapOperation, GatewayAudit, Incident, OperatorSession, Overview, PacketStreamItem, RegionalRecord, Responder, SectionKey } from './types';
 import { selectWavePxCampaign, wavePxCampaigns } from './wavepx-selection';
 
 const NAV: readonly { key: SectionKey; label: string; note: string }[] = [
@@ -17,6 +21,10 @@ const NAV: readonly { key: SectionKey; label: string; note: string }[] = [
   { key: 'wavepx-transmission', label: 'WavePX Transmission', note: 'Test, export + play' },
   { key: 'network', label: 'Packet network', note: 'Mesh + gateway + radio' },
 ];
+
+/** Real coordinates for the coverage filter's geometry, where the source has them. Undefined means "not geographically filterable" — withinAreas never excludes such an item. */
+function incidentCoordinates(incident: Incident): readonly [number, number] | undefined { return incident.latE7 != null && incident.lonE7 != null ? [e7ToFloat(incident.lonE7), e7ToFloat(incident.latE7)] : undefined; }
+function recordCoordinates(record: RegionalRecord): readonly [number, number] { return [e7ToFloat(record.lonE7), e7ToFloat(record.latE7)]; }
 
 export function App() {
   const [session, setSession] = useState<OperatorSession | undefined>(() => api.storedSession());
@@ -29,20 +37,86 @@ export function App() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [packets, setPackets] = useState<PacketStreamItem[]>([]);
   const [gatewayAudit, setGatewayAudit] = useState<GatewayAudit>({ gateways: [], observations: [], outbound: [], transfers: [] });
+  const [audit, setAudit] = useState<AuditRecord[]>([]);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [loading, setLoading] = useState(true);
   const [connection, setConnection] = useState<'checking' | 'connected' | 'disconnected'>('checking');
   const [lastRefreshAtMs, setLastRefreshAtMs] = useState<number>();
   const refreshing = useRef(false);
 
+  // Global coverage-radius filter (shared chrome, not a tab): off by default
+  // (empty array) so nobody's view narrows until they deliberately add an area.
+  const [coverageAreas, setCoverageAreas] = useState<CoverageArea[]>([]);
+  const [coverageBoundaries, setCoverageBoundaries] = useState<{ districts: GeoJSON.FeatureCollection; states: GeoJSON.FeatureCollection }>();
+  const [coverageBoundaryError, setCoverageBoundaryError] = useState('');
+  const nextCoverageAreaId = useRef(1);
+  // Which area's editor is open in CoverageFilterBar — lifted up (rather than
+  // kept local to that component) so OperationsMap's coverage pins can be
+  // told the same selection and highlight it, in both directions: clicking a
+  // pin on the map and clicking a chip in the bar both drive this one value.
+  const [selectedCoverageAreaId, setSelectedCoverageAreaId] = useState<number | null>(null);
+  // "Message coverage" scope (ported from boundary-ui-demo's scope state):
+  // 'selected' narrows to just the open area; falls back to 'all' below
+  // whenever nothing is currently selected, so it never silently shows an
+  // empty feed just because the editor happens to be closed.
+  const [coverageScope, setCoverageScope] = useState<'all' | 'selected'>('all');
+  const [hazardTypeFilter, setHazardTypeFilter] = useState<HazardTypeValue | 'all'>('all');
+  const [addingCoverageArea, setAddingCoverageArea] = useState(false);
+  const flyTokenRef = useRef(0);
+  const [flyToRequest, setFlyToRequest] = useState<{ center: readonly [number, number]; zoom: number; token: number } | null>(null);
+  const flyTo = useCallback((center: readonly [number, number], zoom: number) => { flyTokenRef.current += 1; setFlyToRequest({ center, zoom, token: flyTokenRef.current }); }, []);
+
   useEffect(() => { if (!session) return; void api.authenticate(session.operatorLabel, session.operationsKey).then(setSession).catch(() => { api.signOut(); setSession(undefined); }); }, []);
+
+  useEffect(() => {
+    Promise.all((['districts', 'states'] as const).map(async (name) => {
+      const response = await fetch(`/${name}.geojson`);
+      if (!response.ok) throw new Error(`${name} boundary file unavailable`);
+      return (await response.json()) as GeoJSON.FeatureCollection;
+    }))
+      .then(([districts, states]) => setCoverageBoundaries({ districts: districts!, states: states! }))
+      .catch((reason) => setCoverageBoundaryError(errorText(reason)));
+  }, []);
+
+  const addCoverageArea = useCallback((center: readonly [number, number], name?: string, radiusKm = 100): number => {
+    const id = nextCoverageAreaId.current++;
+    setCoverageAreas((current) => [...current, { id, name: name ?? `Area ${id}`, center, radiusKm, mode: 'districts', enabled: true, color: AREA_COLORS[current.length % AREA_COLORS.length]! }]);
+    return id;
+  }, []);
+  const updateCoverageArea = useCallback((id: number, patch: Partial<CoverageArea>) => setCoverageAreas((current) => current.map((area) => (area.id === id ? { ...area, ...patch } : area))), []);
+  const removeCoverageArea = useCallback((id: number) => setCoverageAreas((current) => current.filter((area) => area.id !== id)), []);
+  const moveCoverageArea = useCallback((id: number, center: readonly [number, number]) => updateCoverageArea(id, { center }), [updateCoverageArea]);
+
+  // Entering click-to-place mode from a section with no map (Campaigns,
+  // WavePX Transmission, Packet network) jumps to Coordinate first, so the
+  // very next click has somewhere to land.
+  const startAddingCoverageArea = useCallback(() => { setSection((current) => (current === 'coordinate' || current === 'publish' ? current : 'coordinate')); setAddingCoverageArea(true); }, []);
+  const cancelAddingCoverageArea = useCallback(() => setAddingCoverageArea(false), []);
+  const placeCoverageArea = useCallback((lat: number, lon: number) => {
+    const id = addCoverageArea([lon, lat]);
+    setSelectedCoverageAreaId(id);
+    setAddingCoverageArea(false);
+  }, [addCoverageArea]);
+
+  const coverageAreasWithGeometry = useMemo<CoverageAreaWithGeometry[]>(() => !coverageBoundaries ? [] : coverageAreas.map((area) => ({
+    ...area,
+    coverage: coverage(area.center, area.radiusKm, area.mode, area.mode === 'states' ? coverageBoundaries.states : coverageBoundaries.districts),
+  })), [coverageAreas, coverageBoundaries]);
+  const enabledCoverageAreas = useMemo(() => coverageAreasWithGeometry.filter((area) => area.enabled), [coverageAreasWithGeometry]);
+  // "Message coverage" scope: 'selected' narrows to just the open area, but
+  // only when that area is both selected and enabled — otherwise (nothing
+  // open, or the open area is toggled off) this falls back to every enabled
+  // area, same as 'all'.
+  const selectedEnabledCoverageArea = enabledCoverageAreas.find((area) => area.id === selectedCoverageAreaId);
+  const effectiveCoverageScope: 'all' | 'selected' = coverageScope === 'selected' && selectedEnabledCoverageArea ? 'selected' : 'all';
+  const scopedCoverageAreas = effectiveCoverageScope === 'selected' && selectedEnabledCoverageArea ? [selectedEnabledCoverageArea] : enabledCoverageAreas;
 
   const refresh = useCallback(async () => {
     if (refreshing.current) return;
     refreshing.current = true;
     try {
-      const result = await Promise.all([api.overview(), api.incidents(), api.responders(), api.records(), api.campaigns(), api.packets(), api.gateways()]);
-      setOverview(result[0]); setIncidents(result[1]); setResponders(result[2]); setRecords(result[3]); setCampaigns(result[4]); setPackets(result[5]); setGatewayAudit(result[6]); setConnection('connected'); setLastRefreshAtMs(Date.now());
+      const result = await Promise.all([api.overview(), api.incidents(), api.responders(), api.records(), api.campaigns(), api.packets(), api.gateways(), api.audit()]);
+      setOverview(result[0]); setIncidents(result[1]); setResponders(result[2]); setRecords(result[3]); setCampaigns(result[4]); setPackets(result[5]); setGatewayAudit(result[6]); setAudit(result[7]); setConnection('connected'); setLastRefreshAtMs(Date.now());
     } catch (reason) { setNotice({ text: `Sync failed: ${errorText(reason)} Try again when the operations service is reachable.`, error: true }); setConnection('disconnected'); }
     finally { refreshing.current = false; setLoading(false); }
   }, []);
@@ -55,6 +129,26 @@ export function App() {
   }, [refresh]);
   const openWavePxTransmission = useCallback((campaignId: string) => { setWavePxPreselectId(campaignId); setSection('wavepx-transmission'); }, []);
 
+  // Applied once here, not re-implemented per section: an item with no
+  // enabled area (or no coverage areas defined at all) is left unfiltered,
+  // never hidden by an empty/off filter. Responders carry no coordinate
+  // field anywhere in the real data model (only a district text label), so
+  // there is nothing to geometrically filter them by — they always pass
+  // through unfiltered, on every tab.
+  const filteredIncidents = useMemo(() => (coverageAreas.length === 0 ? incidents : withinAreas(incidents, scopedCoverageAreas, incidentCoordinates)), [incidents, coverageAreas.length, scopedCoverageAreas]);
+  const areaFilteredRecords = useMemo(() => (coverageAreas.length === 0 ? records : withinAreas(records, scopedCoverageAreas, recordCoordinates)), [records, coverageAreas.length, scopedCoverageAreas]);
+  // Disaster type only narrows hazard records (only they carry a hazardType);
+  // every other record kind — shelters, routes, centres — always passes
+  // through regardless of this filter's value.
+  const filteredRecords = useMemo(() => hazardTypeFilter === 'all' ? areaFilteredRecords : areaFilteredRecords.filter((record) => record.kind !== 'hazard' || record.hazardType === hazardTypeFilter), [areaFilteredRecords, hazardTypeFilter]);
+  const coverageStats = useMemo(() => ({
+    count: filteredRecords.length,
+    districts: new Set(filteredRecords.map((record) => record.district)).size,
+    enabledAreas: scopedCoverageAreas.length,
+    critical: filteredRecords.filter((record) => record.kind === 'hazard' && record.state === 'active').length,
+    scope: effectiveCoverageScope,
+  }), [filteredRecords, scopedCoverageAreas.length, effectiveCoverageScope]);
+
   if (!session) return <AccessGate onAuthenticated={setSession} />;
 
   return <div className="app-shell">
@@ -62,6 +156,7 @@ export function App() {
     <aside className="sidebar">
       <div className="brand-mark"><span>NDON</span><i /></div>
       <div className="product-name"><strong>National Disaster<br />Operations Network</strong><span>Mumbai deployment · {DEPLOYMENT.regionCode}</span></div>
+      {overview?.region.synthetic && <div className="provenance-banner" role="note"><b>!</b><span>Synthetic operational picture<small>{overview.region.name} ({overview.region.code}) · prepared development data throughout this console, not sourced or field-verified</small></span></div>}
       <nav aria-label="Primary operations">{NAV.map((item) => <button key={item.key} aria-current={section === item.key ? 'page' : undefined} className={section === item.key ? 'nav-item active' : 'nav-item'} onClick={() => setSection(item.key)}><b aria-hidden="true" /><span><strong>{item.label}</strong><small>{item.note}</small></span></button>)}</nav>
       <div className={`sidebar-status ${connection}`}><span className="live-dot" /><div><strong>{connection === 'connected' ? 'Operations API reachable' : connection === 'disconnected' ? 'Operations API offline' : 'Checking operations API'}</strong><small>{connection === 'connected' && lastRefreshAtMs ? <RefreshAge atMs={lastRefreshAtMs} /> : 'Retrying automatically'}</small></div></div>
     </aside>
@@ -69,7 +164,7 @@ export function App() {
       <header className="topbar"><div><span className="jurisdiction">National platform · Mumbai command</span><h1>{NAV.find((item) => item.key === section)?.label}</h1></div><div className="top-actions"><LiveClock /><span className="operator-label">{session.operatorLabel}</span><span className="deployment">{DEPLOYMENT.regionCode}</span><button className="button ghost" onClick={() => void refresh()}>Refresh</button><button className="button ghost" onClick={() => { api.signOut(); setSession(undefined); }}>Sign out</button></div></header>
       {overview && <Metrics overview={overview} packets={packets} records={records} gateways={gatewayAudit} />}
       {notice && <div className={notice.error ? 'notice error' : 'notice'} role={notice.error ? 'alert' : 'status'} aria-live={notice.error ? 'assertive' : 'polite'}>{notice.text}<button aria-label="Dismiss status message" onClick={() => setNotice(undefined)}>×</button></div>}
-      <div className={section === 'publish' ? 'workspace workspace-map' : 'workspace'}>{loading ? <Loading /> : section === 'coordinate' ? <CoordinateV2 incidents={incidents} responders={responders} records={records} packets={packets} gatewayAudit={gatewayAudit} onAssign={(r, i) => perform('Responder assignment', () => api.assign(r, i))} onResponderAction={(r, action) => perform(`Responder ${action}`, () => api.updateResponder(r, action))} /> : section === 'publish' ? <PublishWorkspace records={records} packets={packets} onPublish={(id, state) => perform('Mesh publication', () => api.updateRecord(id, state))} onUpsert={(input) => perform(input.objectId ? 'Centre movement publication' : 'Temporary centre publication', () => api.upsertCentre(input))} /> : section === 'campaigns' ? <CampaignWorkspaceV2 campaigns={campaigns} incidents={incidents} records={records} perform={perform} onOpenTransmission={openWavePxTransmission} /> : section === 'wavepx-transmission' ? <WavePxTransmissionWorkspace campaigns={campaigns} preselectId={wavePxPreselectId} onRefresh={refresh} /> : <PacketNetwork packets={packets} gatewayAudit={gatewayAudit} />}</div>
+      <div className={section === 'publish' ? 'workspace workspace-map' : 'workspace'}>{loading ? <Loading /> : section === 'coordinate' ? <CoordinateV2 incidents={filteredIncidents} responders={responders} records={filteredRecords} packets={packets} gatewayAudit={gatewayAudit} coverageAreas={scopedCoverageAreas} allCoverageAreas={coverageAreasWithGeometry} selectedCoverageAreaId={selectedCoverageAreaId} onMoveCoverageArea={moveCoverageArea} onSelectCoverageArea={setSelectedCoverageAreaId} addingCoverageArea={addingCoverageArea} onPlaceCoverageArea={placeCoverageArea} flyToRequest={flyToRequest} onAssign={(r, i) => perform('Responder assignment', () => api.assign(r, i))} onResponderAction={(r, action) => perform(`Responder ${action}`, () => api.updateResponder(r, action))} coverageFilterAreas={coverageAreas} coverageBoundaryError={coverageBoundaryError} onAddCoverageArea={addCoverageArea} onUpdateCoverageArea={updateCoverageArea} onRemoveCoverageArea={removeCoverageArea} onFlyTo={flyTo} coverageScope={coverageScope} onCoverageScopeChange={setCoverageScope} hazardTypeFilter={hazardTypeFilter} onHazardTypeFilterChange={setHazardTypeFilter} coverageStats={coverageStats} onStartAddingCoverageArea={startAddingCoverageArea} onCancelAddingCoverageArea={cancelAddingCoverageArea} /> : section === 'publish' ? <PublishWorkspace records={filteredRecords} packets={packets} coverageAreas={scopedCoverageAreas} allCoverageAreas={coverageAreasWithGeometry} selectedCoverageAreaId={selectedCoverageAreaId} onMoveCoverageArea={moveCoverageArea} onSelectCoverageArea={setSelectedCoverageAreaId} addingCoverageArea={addingCoverageArea} onPlaceCoverageArea={placeCoverageArea} flyToRequest={flyToRequest} onPublish={(id, state) => perform('Mesh publication', () => api.updateRecord(id, state))} onUpsert={(input) => perform(input.objectId ? 'Centre movement publication' : 'Temporary centre publication', () => api.upsertCentre(input))} onReset={() => perform('Reset operations data to baseline', () => api.reset())} /> : section === 'campaigns' ? <CampaignWorkspaceV2 campaigns={campaigns} incidents={incidents} records={records} perform={perform} onOpenTransmission={openWavePxTransmission} /> : section === 'wavepx-transmission' ? <WavePxTransmissionWorkspace campaigns={campaigns} preselectId={wavePxPreselectId} onRefresh={refresh} /> : <PacketNetwork packets={packets} gatewayAudit={gatewayAudit} audit={audit} />}</div>
     </main>
   </div>;
 }
@@ -109,7 +204,26 @@ function Coordinate({ incidents, responders, onAssign, onResponderAction }: { in
   </div></Page>;
 }
 
-function CoordinateV2({ incidents, responders, records, packets, gatewayAudit, onAssign, onResponderAction }: { incidents: Incident[]; responders: Responder[]; records: RegionalRecord[]; packets: PacketStreamItem[]; gatewayAudit: GatewayAudit; onAssign: (responder: string, incident: string) => void; onResponderAction: (responder: string, action: 'accepted' | 'en-route' | 'arrived' | 'resolved') => void }) {
+function CoordinateV2({ incidents, responders, records, packets, gatewayAudit, coverageAreas, allCoverageAreas, selectedCoverageAreaId, onMoveCoverageArea, onSelectCoverageArea, addingCoverageArea, onPlaceCoverageArea, flyToRequest, onAssign, onResponderAction, coverageFilterAreas, coverageBoundaryError, onAddCoverageArea, onUpdateCoverageArea, onRemoveCoverageArea, onFlyTo, coverageScope, onCoverageScopeChange, hazardTypeFilter, onHazardTypeFilterChange, coverageStats, onStartAddingCoverageArea, onCancelAddingCoverageArea }: {
+  incidents: Incident[]; responders: Responder[]; records: RegionalRecord[]; packets: PacketStreamItem[]; gatewayAudit: GatewayAudit;
+  coverageAreas: readonly CoverageAreaWithGeometry[]; allCoverageAreas: readonly CoverageAreaWithGeometry[]; selectedCoverageAreaId: number | null;
+  onMoveCoverageArea: (id: number, center: readonly [number, number]) => void;
+  /** Widened to accept null: also used as CoverageFilterBar's onSelectArea below (closing the editor / deselecting a chip), not just the map pin's always-a-real-id click. */
+  onSelectCoverageArea: (id: number | null) => void;
+  addingCoverageArea: boolean; onPlaceCoverageArea: (lat: number, lon: number) => void;
+  flyToRequest: { center: readonly [number, number]; zoom: number; token: number } | null;
+  onAssign: (responder: string, incident: string) => void; onResponderAction: (responder: string, action: 'accepted' | 'en-route' | 'arrived' | 'resolved') => void;
+  /** Coverage filter bar (App.tsx-owned state/logic, unchanged) now renders here instead of as global page chrome — see the "operations-rail" aside below. */
+  coverageFilterAreas: readonly CoverageArea[]; coverageBoundaryError: string;
+  onAddCoverageArea: (center: readonly [number, number], name?: string, radiusKm?: number) => number;
+  onUpdateCoverageArea: (id: number, patch: Partial<CoverageArea>) => void;
+  onRemoveCoverageArea: (id: number) => void;
+  onFlyTo: (center: readonly [number, number], zoom: number) => void;
+  coverageScope: 'all' | 'selected'; onCoverageScopeChange: (scope: 'all' | 'selected') => void;
+  hazardTypeFilter: HazardTypeValue | 'all'; onHazardTypeFilterChange: (value: HazardTypeValue | 'all') => void;
+  coverageStats: CoverageStats;
+  onStartAddingCoverageArea: () => void; onCancelAddingCoverageArea: () => void;
+}) {
   const activeIncidents = incidents.filter((item) => !['resolved', 'cancelled', 'expired'].includes(item.state));
   const [focus, setFocus] = useState<'all' | 'critical' | 'urgent'>('all');
   const visibleIncidents = activeIncidents.filter((item) => focus === 'all' || (focus === 'critical' ? item.severity >= 3 : item.severity === 2));
@@ -137,7 +251,7 @@ function CoordinateV2({ incidents, responders, records, packets, gatewayAudit, o
 
     <div className="atlas-grid">
       <section className="atlas-map" aria-label="Operational map">
-        <OperationsMap incidents={visibleIncidents} records={records} gateways={gatewayAudit} selected={selectedId} onSelect={setSelectedId} />
+        <OperationsMap incidents={visibleIncidents} records={records} gateways={gatewayAudit} selected={selectedId} onSelect={setSelectedId} coverageAreas={coverageAreas} allCoverageAreas={allCoverageAreas} onMoveCoverageArea={onMoveCoverageArea} selectedCoverageAreaId={selectedCoverageAreaId} onSelectCoverageArea={onSelectCoverageArea} placingCoverageArea={addingCoverageArea} onPlaceCoverageArea={onPlaceCoverageArea} flyToRequest={flyToRequest} />
         <div className="atlas-map-key" aria-label="Map key">
           <span><i className="key-dot critical" />Critical</span>
           <span><i className="key-dot urgent" />Urgent</span>
@@ -148,15 +262,11 @@ function CoordinateV2({ incidents, responders, records, packets, gatewayAudit, o
       </section>
 
       <aside className="operations-rail">
-        <header><div><h3>Priority queue</h3><span>{visibleIncidents.length} shown</span></div><button className="icon-button" onClick={() => setFocus('all')} aria-label="Clear incident filter"><CloseIcon /></button></header>
-        <div className="priority-list">
-          {visibleIncidents.slice().sort((a, b) => b.severity - a.severity || b.updatedAtS - a.updatedAtS).map((incident) => <button key={incident.incidentId} className={selectedId === incident.incidentId ? 'priority-item selected' : 'priority-item'} onClick={() => setSelectedId(incident.incidentId)}>
-            <span className={`priority-band severity-${incident.severity}`} />
-            <span className="priority-copy"><strong>{categoryName(incident.category)}</strong><small>{incident.peopleTotal ?? 0} {(incident.peopleTotal ?? 0) === 1 ? 'person' : 'people'} · {formatAge(currentLocationAgeS(incident))} ago</small></span>
-            <span className="priority-meta"><b>S{incident.severity}</b><small>{incident.observationCount} obs.</small></span>
-          </button>)}
-          {visibleIncidents.length === 0 && <Empty text="No active incidents in this priority band." />}
-        </div>
+        {/* Coverage filter bar now lives here (was global page chrome above
+            the topbar) — Priority queue, which used to occupy this spot,
+            moved down to the "Response units" position in the selection
+            deck below; Response units itself is commented out there. */}
+        <CoverageFilterBar areas={coverageFilterAreas} boundaryError={coverageBoundaryError} selectedAreaId={selectedCoverageAreaId} onSelectArea={onSelectCoverageArea} onAdd={onAddCoverageArea} onUpdate={onUpdateCoverageArea} onRemove={onRemoveCoverageArea} onFlyTo={onFlyTo} scope={coverageScope} onScopeChange={onCoverageScopeChange} hazardTypeFilter={hazardTypeFilter} onHazardTypeFilterChange={onHazardTypeFilterChange} stats={coverageStats} adding={addingCoverageArea} onStartAdding={onStartAddingCoverageArea} onCancelAdding={onCancelAddingCoverageArea} />
 
         <div className="rail-section gateways-live">
           <header><h3>Gateway pulse</h3><span>{gatewayAudit.gateways.length} nodes</span></header>
@@ -169,9 +279,23 @@ function CoordinateV2({ incidents, responders, records, packets, gatewayAudit, o
       <section className="selection-primary">
         {selectedIncident ? <IncidentCommandCard incident={selectedIncident} responders={responders} onAssign={onAssign} /> : selectedRecord ? <ResourceCommandCard record={selectedRecord} packet={latestRecordPacket(packets, selectedRecord.objectId)} /> : selectedGateway ? <GatewayCommandCard gateway={selectedGateway} audit={gatewayAudit} /> : <Empty text="Select an incident, centre, route, hazard, or gateway." />}
       </section>
+      {/* Response units — hidden for now (kept, not deleted, for easy restore).
       <section className="unit-board">
         <header><h3>Response units</h3><span>{responders.filter((responder) => responder.available).length} ready</span></header>
         <div>{responders.map((responder) => <ResponderLine key={responder.responderRef} responder={responder} incidents={activeIncidents} onAssign={onAssign} onResponderAction={onResponderAction} />)}</div>
+      </section>
+      */}
+      {/* Priority queue moved here from the operations-rail aside above, which now shows the coverage filter bar instead. */}
+      <section className="unit-board">
+        <header><div><h3>Priority queue</h3><span>{visibleIncidents.length} shown</span></div><button className="icon-button" onClick={() => setFocus('all')} aria-label="Clear incident filter"><CloseIcon /></button></header>
+        <div className="priority-list">
+          {visibleIncidents.slice().sort((a, b) => b.severity - a.severity || b.updatedAtS - a.updatedAtS).map((incident) => <button key={incident.incidentId} className={selectedId === incident.incidentId ? 'priority-item selected' : 'priority-item'} onClick={() => setSelectedId(incident.incidentId)}>
+            <span className={`priority-band severity-${incident.severity}`} />
+            <span className="priority-copy"><strong>{categoryName(incident.category)}</strong><small>{incident.peopleTotal ?? 0} {(incident.peopleTotal ?? 0) === 1 ? 'person' : 'people'} · {formatAge(currentLocationAgeS(incident))} ago</small></span>
+            <span className="priority-meta"><b>S{incident.severity}</b><small>{incident.observationCount} obs.</small></span>
+          </button>)}
+          {visibleIncidents.length === 0 && <Empty text="No active incidents in this priority band." />}
+        </div>
       </section>
       <section className="centre-board">
         <header><h3>Operational objects</h3><span>{availableCentres.length}/{centres.length} centres usable</span></header>
@@ -203,7 +327,7 @@ function GatewayCommandCard({ gateway, audit }: { gateway: GatewayAudit['gateway
 
 function ResponderLine({ responder, incidents, onAssign, onResponderAction }: { responder: Responder; incidents: Incident[]; onAssign: (responder: string, incident: string) => void; onResponderAction: (responder: string, action: 'accepted' | 'en-route' | 'arrived' | 'resolved') => void }) {
   const next = responder.status === 'assigned' ? 'accepted' : responder.status === 'accepted' ? 'en-route' : responder.status === 'en-route' ? 'arrived' : responder.status === 'arrived' ? 'resolved' : undefined;
-  return <div className="unit-line"><i className={responder.available ? 'ready' : 'deployed'} /><span><strong>{responder.name}</strong><small>{responder.district} · {responder.capabilities.slice(0, 2).join(', ')}</small></span>{responder.available ? <select defaultValue="" onChange={(event) => event.target.value && onAssign(responder.responderRef, event.target.value)} aria-label={`Assign ${responder.name}`}><option value="" disabled>Assign</option>{incidents.map((incident) => <option value={incident.incidentId} key={incident.incidentId}>{categoryName(incident.category)} · S{incident.severity}</option>)}</select> : next ? <button className="button secondary" onClick={() => onResponderAction(responder.responderRef, next)}>{responderActionLabel(next)}</button> : <State value={responder.status} />}</div>;
+  return <div className="unit-line"><i className={responder.available ? 'ready' : 'deployed'} /><span><strong>{responder.name}</strong><small>{responder.district} · {responder.capabilities.slice(0, 2).join(', ')}</small>{responder.provisionedByDemo && <small className="provenance-tag">Demo-provisioned · not a verified roster entry</small>}</span>{responder.available ? <select defaultValue="" onChange={(event) => event.target.value && onAssign(responder.responderRef, event.target.value)} aria-label={`Assign ${responder.name}`}><option value="" disabled>Assign</option>{incidents.map((incident) => <option value={incident.incidentId} key={incident.incidentId}>{categoryName(incident.category)} · S{incident.severity}</option>)}</select> : next ? <button className="button secondary" onClick={() => onResponderAction(responder.responderRef, next)}>{responderActionLabel(next)}</button> : <State value={responder.status} />}</div>;
 }
 
 function CampaignWorkspaceV2({ campaigns, incidents, records, perform, onOpenTransmission }: { campaigns: Campaign[]; incidents: Incident[]; records: RegionalRecord[]; perform: (label: string, action: () => Promise<unknown>) => Promise<void>; onOpenTransmission: (campaignId: string) => void }) {
@@ -452,10 +576,10 @@ function evidenceValue(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-function PacketNetwork({ packets, gatewayAudit }: { packets: PacketStreamItem[]; gatewayAudit: GatewayAudit }) {
+function PacketNetwork({ packets, gatewayAudit, audit }: { packets: PacketStreamItem[]; gatewayAudit: GatewayAudit; audit: AuditRecord[] }) {
   const [selectedId, setSelectedId] = useState(packets[0]?.packetId ?? ''); const selected = packets.find((p) => p.packetId === selectedId) ?? packets[0];
   const counts = useMemo(() => ({ mesh: packets.filter((p) => p.direction === 'mesh-local').length, up: packets.filter((p) => p.direction === 'mesh-to-internet').length, down: packets.filter((p) => p.direction === 'internet-to-mesh').length, radio: packets.filter((p) => p.direction === 'radio-to-mesh').length }), [packets]);
-  return <Page title="Packet network" meta="Counts reflect stored transport evidence. A queued packet is not counted as a radio broadcast or rescue outcome."><div className="network-path"><PathNode title="Mesh-local packets" count={counts.mesh} sub="Stored without gateway evidence" /><PathLink label="observed upload" /><PathNode title="Gateway-ingested packets" count={counts.up} sub="One or more stored observations" /><PathLink label="regional queue" /><PathNode title="Outbound mesh packets" count={counts.down} sub="Queued for IN-MH gateway delivery" /><PathLink label="decoded receiver" /><PathNode title="Radio-origin packets" count={counts.radio} sub="Tier 2 origin flag preserved" /></div><section className="panel gateway-register"><PanelHead title="Gateway synchronization register" aside={`${gatewayAudit.gateways.length} real registrations · ${gatewayAudit.transfers.length} stored transfers`} /><div className="gateway-grid">{gatewayAudit.gateways.map((gateway) => { const observations = gatewayAudit.observations.filter((item) => item.gatewayToken === gateway.gatewayToken); const transfers = gatewayAudit.transfers.filter((item) => item.gatewayToken === gateway.gatewayToken); const latest = transfers[0]; const uploads = transfers.filter((item) => item.direction === 'upload').reduce((sum, item) => sum + item.itemCount, 0); const downloads = transfers.filter((item) => item.direction === 'download').reduce((sum, item) => sum + item.itemCount, 0); return <article key={gateway.gatewayToken}><strong>{gateway.gatewayToken}</strong><span>Node {gateway.nodeToken} · {gateway.regionCode}</span><span>{uploads} uploaded · {downloads} downloaded · {observations.length} packet observations</span><span>{gateway.telemetry ? `${gateway.telemetry.queueDepth} relay queued · ${gateway.telemetry.storedPackets} stored · battery ${gateway.telemetry.batteryBand === undefined ? 'unavailable' : `${gateway.telemetry.batteryBand}/3`}` : 'Queue and battery telemetry unavailable'}</span><small>{gateway.lastSeenAtMs ? `Heartbeat ${formatDateTime(gateway.lastSeenAtMs)}` : latest ? `Last ${latest.direction} ${formatDateTime(latest.atMs)} · ${latest.itemCount} item${latest.itemCount === 1 ? '' : 's'}` : 'No heartbeat or synchronization transfer recorded'}</small></article>; })}{gatewayAudit.gateways.length === 0 && <Empty text="No phone has registered with this operations service." />}<aside>{gatewayAudit.outbound.map((queue) => <span key={queue.regionCode}><strong>{queue.regionCode}</strong><b>{queue.queued} queued</b></span>)}</aside></div></section><div className="network-grid"><section className="panel packet-table"><PanelHead title="Canonical packet stream" aside={`${packets.length} packets · refreshed every 3s`} /><div className="table packet"><div className="table-row head"><span>Packet / type</span><span>Direction</span><span>Source</span><span>Hops</span><span>Evidence</span></div>{packets.map((p) => <button key={p.packetId} className={selected?.packetId === p.packetId ? 'table-row active' : 'table-row'} onClick={() => setSelectedId(p.packetId)}><span><strong>{p.typeName}</strong><small>{shortId(p.packetId, 16)}</small></span><span><Direction value={p.direction} /></span><span>{p.sourceLabel}</span><span>{p.hopCount}/{p.hopLimit}</span><span>{p.observations.length} gateway observation{p.observations.length === 1 ? '' : 's'} · {p.totalBytes} B</span></button>)}</div></section><section className="panel inspector"><PanelHead title="Packet evidence" aside="Decoded · route · exact bytes" /><DataInspector packet={selected} /></section></div></Page>;
+  return <Page title="Packet network" meta="Counts reflect stored transport evidence. A queued packet is not counted as a radio broadcast or rescue outcome."><div className="network-path"><PathNode title="Mesh-local packets" count={counts.mesh} sub="Stored without gateway evidence" /><PathLink label="observed upload" /><PathNode title="Gateway-ingested packets" count={counts.up} sub="One or more stored observations" /><PathLink label="regional queue" /><PathNode title="Outbound mesh packets" count={counts.down} sub="Queued for IN-MH gateway delivery" /><PathLink label="decoded receiver" /><PathNode title="Radio-origin packets" count={counts.radio} sub="Tier 2 origin flag preserved" /></div><section className="panel gateway-register"><PanelHead title="Gateway synchronization register" aside={`${gatewayAudit.gateways.length} real registrations · ${gatewayAudit.transfers.length} stored transfers`} /><div className="gateway-grid">{gatewayAudit.gateways.map((gateway) => { const observations = gatewayAudit.observations.filter((item) => item.gatewayToken === gateway.gatewayToken); const transfers = gatewayAudit.transfers.filter((item) => item.gatewayToken === gateway.gatewayToken); const latest = transfers[0]; const uploads = transfers.filter((item) => item.direction === 'upload').reduce((sum, item) => sum + item.itemCount, 0); const downloads = transfers.filter((item) => item.direction === 'download').reduce((sum, item) => sum + item.itemCount, 0); return <article key={gateway.gatewayToken}><strong>{gateway.gatewayToken}</strong><span>Node {gateway.nodeToken} · {gateway.regionCode}</span><span>{uploads} uploaded · {downloads} downloaded · {observations.length} packet observations</span><span>{gateway.telemetry ? `${gateway.telemetry.queueDepth} relay queued · ${gateway.telemetry.storedPackets} stored · battery ${gateway.telemetry.batteryBand === undefined ? 'unavailable' : `${gateway.telemetry.batteryBand}/3`}` : 'Queue and battery telemetry unavailable'}</span><small>{gateway.lastSeenAtMs ? `Heartbeat ${formatDateTime(gateway.lastSeenAtMs)}` : latest ? `Last ${latest.direction} ${formatDateTime(latest.atMs)} · ${latest.itemCount} item${latest.itemCount === 1 ? '' : 's'}` : 'No heartbeat or synchronization transfer recorded'}</small></article>; })}{gatewayAudit.gateways.length === 0 && <Empty text="No phone has registered with this operations service." />}<aside>{gatewayAudit.outbound.map((queue) => <span key={queue.regionCode}><strong>{queue.regionCode}</strong><b>{queue.queued} queued</b></span>)}</aside></div></section><div className="network-grid"><section className="panel packet-table"><PanelHead title="Canonical packet stream" aside={`${packets.length} packets · refreshed every 3s`} /><div className="table packet"><div className="table-row head"><span>Packet / type</span><span>Direction</span><span>Source</span><span>Hops</span><span>Evidence</span></div>{packets.map((p) => <button key={p.packetId} className={selected?.packetId === p.packetId ? 'table-row active' : 'table-row'} onClick={() => setSelectedId(p.packetId)}><span><strong>{p.typeName}</strong><small>{shortId(p.packetId, 16)}</small></span><span><Direction value={p.direction} /></span><span>{p.sourceLabel}</span><span>{p.hopCount}/{p.hopLimit}</span><span>{p.observations.length} gateway observation{p.observations.length === 1 ? '' : 's'} · {p.totalBytes} B</span></button>)}</div></section><section className="panel inspector"><PanelHead title="Packet evidence" aside="Decoded · route · exact bytes" /><DataInspector packet={selected} /></section></div><section className="panel audit-log"><PanelHead title="Operator audit log" aside={`${audit.length} recorded action${audit.length === 1 ? '' : 's'} · GET /api/audit`} /><div className="timeline">{audit.length === 0 ? <Empty text="No operator actions recorded yet." /> : audit.map((record) => <div key={record.id}><i /><span><strong>{record.action} · {record.subject}</strong><small>{record.detail} · {formatDateTime(record.atMs)}</small></span></div>)}</div></section></Page>;
 }
 
 function Page({ title, meta, children }: { title: string; meta: string; children: ReactNode }) { return <section className="page"><header className="page-head"><h2>{title}</h2><p>{meta}</p></header>{children}</section>; }
@@ -470,7 +594,7 @@ function Loading() { return <div className="loading"><i /><span>Loading operatio
 function Severity({ level }: { level: number }) { return <span className={`severity s${level}`}>S{level}</span>; }
 function State({ value }: { value: string }) { return <span className={`state state-${value}`}>{value.replaceAll('-', ' ')}</span>; }
 function Fact({ label, value }: { label: string; value: string }) { return <div><dt>{label}</dt><dd>{value}</dd></div>; }
-function Direction({ value }: { value: PacketStreamItem['direction'] }) { const label: Record<PacketStreamItem['direction'], string> = { 'mesh-local': 'Mesh local', 'mesh-to-internet': 'Mesh → Internet', 'internet-to-mesh': 'Internet → Mesh', 'radio-to-mesh': 'Radio → Mesh' }; return <span className={`direction ${value}`}>{label[value]}</span>; }
+function Direction({ value }: { value: PacketStreamItem['direction'] }) { return <span className={`direction ${value}`}>{directionLabel(value)}</span>; }
 function PathNode({ title, count, sub }: { title: string; count: number; sub: string }) { return <div className="path-node"><strong>{title}</strong><b>{count}</b><small>{sub}</small></div>; }
 function PathLink({ label }: { label: string }) { return <div className="path-link"><span>{label}</span><i>→</i></div>; }
 function categoryName(value: number): string { return ['Medical', 'Trapped', 'Fire', 'Flood', 'Violence', 'Structural collapse', 'Missing person', 'Other'][value] ?? 'Emergency'; }
@@ -487,13 +611,11 @@ function mapOperationLabel(operation: DecodedMapOperation): string { return ({ '
 function mapOperationDetail(operation: DecodedMapOperation): string { const target = operation.objectId ?? String((operation as unknown as Record<string, unknown>)['hazardId'] ?? (operation as unknown as Record<string, unknown>)['routeId'] ?? 'regional map'); const state = operation.state === undefined ? '' : ` · state ${operation.state}`; const coordinate = typeof operation.latE7 === 'number' && typeof operation.lonE7 === 'number' ? ` · ${coordinateText(operation.latE7, operation.lonE7)}` : ''; return `${target}${state}${coordinate}`; }
 function coordinateText(latE7?: number, lonE7?: number): string { return typeof latE7 === 'number' && typeof lonE7 === 'number' ? `${e7ToFloat(latE7).toFixed(5)}, ${e7ToFloat(lonE7).toFixed(5)}` : '—'; }
 function mapOperationStatus(operations?: readonly { kind: string; objectId?: string; latE7?: number; lonE7?: number }[]): string { return operations?.length ? ` · Map operation: ${operations.map((operation) => `${operation.kind} ${operation.objectId ?? ''} at ${coordinateText(operation.latE7, operation.lonE7)}`).join(', ')}` : ''; }
-function shortId(value: string, length = 10): string { return value.length > length ? `${value.slice(0, length)}…` : value; }
 function formatDateTime(value: number): string { return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(value); }
 function formatTimelineSeconds(value: number): string { return formatDateTime(TIME.DEMO_EPOCH_MS + value * 1000); }
 function currentLocationAgeS(incident: Incident): number { const reportedAtS = incident.locationReportedAtS ?? incident.updatedAtS; const nowS = Math.floor((Date.now() - TIME.DEMO_EPOCH_MS) / 1000); return Math.max(0, nowS - reportedAtS + (incident.locationAgeS ?? 0)); }
 function formatAge(seconds: number): string { if (seconds < 60) return `${seconds}s`; if (seconds < 3600) return `${Math.floor(seconds / 60)}m`; return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`; }
 function responderActionLabel(action: 'accepted' | 'en-route' | 'arrived' | 'resolved'): string { return ({ accepted: 'Record acknowledgement', 'en-route': 'Record en route', arrived: 'Record arrival', resolved: 'Record resolution' })[action]; }
-function kindGlyph(kind: string): string { return kind === 'shelter' ? 'S' : kind === 'medical' ? '+' : kind === 'route' ? 'R' : kind === 'hazard' ? '!' : kind === 'safe-zone' ? 'A' : 'D'; }
 function gatewayLabel(nodeToken: string): string { return nodeToken.replace(/^mumbai-?/i, '').replaceAll('-', ' ').replace(/\b\w/g, (value) => value.toUpperCase()); }
 const GATEWAY_ACTIVE_WINDOW_MS = 10 * 60_000;
 function gatewayActivity(audit: GatewayAudit, token: string): { ageMs: number; uploads: number; downloads: number } {

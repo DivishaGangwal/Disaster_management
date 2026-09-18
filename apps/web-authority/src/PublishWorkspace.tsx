@@ -3,18 +3,31 @@ import { DEPLOYMENT } from '@dsm/contracts';
 import { e7ToFloat, floatToE7 } from './coordinates';
 import { OperationsMap } from './OperationsMap';
 import { DataInspector } from './DataInspector';
+import type { CoverageAreaWithGeometry } from './coverage.js';
 import type { PacketStreamItem, RegionalRecord } from './types';
 import type { RegionalCentreInput } from './api';
 import { isOperationallyUsable } from './operational-status';
+import { directionLabel, kindGlyph, shortId } from './formatters';
 
 interface Props {
   records: RegionalRecord[];
   packets: PacketStreamItem[];
   onPublish: (id: string, state: string) => void;
   onUpsert: (input: RegionalCentreInput) => void;
+  onReset: () => void;
+  /** Global coverage filter (App.tsx-owned): drawn on the map, `records` already narrowed to it. */
+  coverageAreas: readonly CoverageAreaWithGeometry[];
+  /** Every coverage area regardless of enabled/scope, for pin rendering (disabled ones dim rather than disappear). */
+  allCoverageAreas: readonly CoverageAreaWithGeometry[];
+  selectedCoverageAreaId: number | null;
+  onMoveCoverageArea: (id: number, center: readonly [number, number]) => void;
+  onSelectCoverageArea: (id: number) => void;
+  addingCoverageArea: boolean;
+  onPlaceCoverageArea: (lat: number, lon: number) => void;
+  flyToRequest: { center: readonly [number, number]; zoom: number; token: number } | null;
 }
 
-export function PublishWorkspace({ records, packets, onPublish, onUpsert }: Props) {
+export function PublishWorkspace({ records, packets, onPublish, onUpsert, onReset, coverageAreas, allCoverageAreas, selectedCoverageAreaId, onMoveCoverageArea, onSelectCoverageArea, addingCoverageArea, onPlaceCoverageArea, flyToRequest }: Props) {
   const [selectedId, setSelectedId] = useState(records[0]?.objectId ?? '');
   const [query, setQuery] = useState('');
   const [selectedPacketId, setSelectedPacketId] = useState('');
@@ -35,10 +48,10 @@ export function PublishWorkspace({ records, packets, onPublish, onUpsert }: Prop
   const selectedPacket = relatedPackets.find((packet) => packet.packetId === selectedPacketId) ?? relatedPackets[0];
 
   return <section className="publish-workspace">
-    <PublishHeader records={records} packets={packets} query={query} onQuery={setQuery} />
+    <PublishHeader records={records} packets={packets} query={query} onQuery={setQuery} onReset={onReset} />
     <div className="publish-map-layout">
       <div className="publish-map-stage">
-        <OperationsMap incidents={[]} records={visibleRecords} selected={selectedId} onSelect={setSelectedId} onQuickState={onPublish} />
+        <OperationsMap incidents={[]} records={visibleRecords} selected={selectedId} onSelect={setSelectedId} onQuickState={onPublish} coverageAreas={coverageAreas} allCoverageAreas={allCoverageAreas} selectedCoverageAreaId={selectedCoverageAreaId} onMoveCoverageArea={onMoveCoverageArea} onSelectCoverageArea={onSelectCoverageArea} placingCoverageArea={addingCoverageArea} onPlaceCoverageArea={onPlaceCoverageArea} flyToRequest={flyToRequest} />
       </div>
       <ObjectControl record={selected} nextState={nextState} packets={relatedPackets} onState={setNextState} onPublish={onPublish} onUpsert={onUpsert} />
     </div>
@@ -50,10 +63,11 @@ export function PublishWorkspace({ records, packets, onPublish, onUpsert }: Prop
   </section>;
 }
 
-function PublishHeader({ records, packets, query, onQuery }: { records: RegionalRecord[]; packets: PacketStreamItem[]; query: string; onQuery: (value: string) => void }) {
+function PublishHeader({ records, packets, query, onQuery, onReset }: { records: RegionalRecord[]; packets: PacketStreamItem[]; query: string; onQuery: (value: string) => void; onReset: () => void }) {
   const unavailable = records.filter((record) => !isOperationallyUsable(record)).length;
+  const requestReset = () => { if (window.confirm('Reset all operations data to the seeded baseline? Every published change since the last reset is discarded. This cannot be undone.')) onReset(); };
   return <header className="publish-header">
-    <div><span>MUMBAI REGIONAL PUBLISHING DESK</span><h2>Resources, hazards and routes</h2><small className="data-provenance">Prepared development records · online basemap · not a sourced facility register</small></div>
+    <div><span>MUMBAI REGIONAL PUBLISHING DESK</span><h2>Resources, hazards and routes</h2><small className="data-provenance">Prepared development records · online basemap · not a sourced facility register</small><button type="button" className="button ghost reset-baseline" onClick={requestReset}>Reset to baseline</button></div>
     <div className="publish-totals"><span><b>{records.length}</b> mapped objects</span><span><b>{unavailable}</b> restricted or active</span><span><b>{packets.filter((packet) => packet.outboundRegions.includes(DEPLOYMENT.regionCode)).length}</b> outbound packets</span></div>
     <label className="register-search"><span className="sr-only">Search mapped objects</span><input type="search" value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Search centre, district, type or ID" /></label>
   </header>;
@@ -97,6 +111,3 @@ function DeliveryTrail({ packets, selected, selectedPacketId, onSelect }: { pack
 
 function Fact({ label, value }: { label: string; value: string }) { return <div><dt>{label}</dt><dd>{value}</dd></div>; }
 function stateOptions(kind: string): string[] { if (kind === 'hazard') return ['active', 'watch', 'cleared']; if (kind === 'route') return ['open', 'restricted', 'blocked']; return ['open', 'full', 'closed', 'damaged']; }
-function kindGlyph(kind: string): string { return kind === 'shelter' ? 'S' : kind === 'medical' ? '+' : kind === 'route' ? 'R' : kind === 'hazard' ? '!' : kind === 'safe-zone' ? 'A' : 'D'; }
-function directionLabel(value: PacketStreamItem['direction']): string { return ({ 'mesh-local': 'Mesh local', 'mesh-to-internet': 'Mesh → Internet', 'internet-to-mesh': 'Internet → Mesh', 'radio-to-mesh': 'Radio → Mesh' })[value]; }
-function shortId(value: string, length: number): string { return value.length > length ? `${value.slice(0, length)}…` : value; }
