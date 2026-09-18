@@ -1490,6 +1490,385 @@ textarea {
   letter-spacing: -.03em;
 }
 
+/* Coverage filter: global, persistent chrome under the topbar (App.tsx),
+   not a tab. Reuses .chip / .button above; only the genuinely new pieces —
+   the bar itself, its per-area editor, and the on-map pin — live here. */
+.coverage-bar {
+  margin: 14px 28px 0;
+  border: 1px solid var(--atlas-line);
+  border-radius: 10px;
+  background: var(--atlas-paper);
+}
+
+.coverage-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+}
+
+.coverage-bar-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.coverage-bar-summary strong {
+  font-size: .78rem;
+}
+
+.coverage-bar-summary span {
+  color: var(--atlas-muted);
+  font-size: .66rem;
+}
+
+.coverage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.coverage-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid #c0cad0;
+  border-radius: 15px;
+  background: var(--atlas-paper);
+  color: #3d4f5a;
+  font-size: .62rem;
+  font-weight: 700;
+}
+
+.coverage-chip i {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.coverage-chip small {
+  color: var(--atlas-muted);
+  font-weight: 600;
+}
+
+.coverage-chip:hover,
+.coverage-chip.editing {
+  /* Matches boundary-ui-demo's .area-row.active border-color + background exactly. */
+  border-color: var(--atlas-blue);
+  background: #edf3fb;
+}
+
+.coverage-bar-error {
+  margin: 0;
+  padding: 8px 14px;
+  border-block-start: 1px solid var(--atlas-line);
+  color: #9d2438;
+  font-size: .62rem;
+  font-weight: 700;
+}
+
+.chip.editing {
+  border-color: var(--atlas-blue);
+  background: #edf4ff;
+}
+
+.coverage-add-hint-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 10px;
+}
+
+.coverage-add-hint {
+  margin: 0;
+  color: var(--atlas-muted);
+  font-size: .62rem;
+  font-weight: 650;
+}
+
+.coverage-bar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 16px;
+  padding: 10px 14px;
+  border-block-start: 1px solid var(--atlas-line);
+  background: #f8fafb;
+}
+
+.coverage-bar-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 220px;
+}
+
+.coverage-bar-stats small {
+  color: var(--atlas-muted);
+  font-size: .6rem;
+  font-weight: 750;
+  letter-spacing: .04em;
+}
+
+.coverage-bar-stats strong {
+  font-size: 1.1rem;
+}
+
+.coverage-bar-stats strong span {
+  font-size: .62rem;
+  font-weight: 650;
+  color: var(--atlas-muted);
+}
+
+.coverage-bar-stats-line {
+  color: var(--atlas-muted);
+  font-size: .62rem;
+}
+
+.coverage-bar-filters .filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--atlas-muted);
+  font-size: .6rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.coverage-bar-filters .filter select {
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid #c0cad0;
+  border-radius: 6px;
+  background: #fff;
+  color: #22323b;
+  font-size: .64rem;
+  font-weight: 650;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.coverage-bar-disclaimer {
+  margin: 0;
+  padding: 8px 14px;
+  border-block-start: 1px solid var(--atlas-line);
+  color: var(--atlas-muted);
+  font-size: .58rem;
+  line-height: 1.5;
+}
+
+.coverage-bar-disclaimer a {
+  color: inherit;
+}
+
+.coverage-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-block-start: 1px solid var(--atlas-line);
+  background: #f8fafb;
+}
+
+.coverage-editor-row {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.coverage-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--atlas-muted);
+  font-size: .6rem;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.coverage-editor-name {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+.coverage-editor-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.coverage-editor-toggle input {
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.coverage-editor-remove {
+  margin-inline-start: auto;
+  border: 0;
+  background: transparent;
+  color: #9d2438;
+  font-size: .62rem;
+  font-weight: 750;
+}
+
+.coverage-editor-row input[type="range"] {
+  flex: 1 1 240px;
+}
+
+.coverage-editor-row input[type="number"] {
+  width: 120px;
+}
+
+.coverage-editor-row .mode-help {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--atlas-muted);
+  font-size: .62rem;
+  line-height: 1.5;
+}
+
+.control-title {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1 1 240px;
+}
+
+.control-title strong {
+  font-size: .8rem;
+}
+
+.control-title small {
+  color: var(--atlas-muted);
+  font-size: .62rem;
+}
+
+.modes {
+  display: flex;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.modes button {
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid var(--atlas-line);
+  background: var(--atlas-paper);
+  color: #50616b;
+  font-size: .61rem;
+  font-weight: 700;
+}
+
+.modes button[aria-pressed="true"] {
+  border-color: var(--atlas-blue);
+  background: #edf4ff;
+  color: #164eaa;
+}
+
+.coverage-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Draggable numbered pin for a coverage area, drawn directly on OperationsMap. */
+.coverage-pin {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 2px solid #fffdf7;
+  border-radius: 50%;
+  color: #fffdf7;
+  font-size: .64rem;
+  font-weight: 800;
+  box-shadow: 0 2px 8px #102b3a3d;
+  cursor: grab;
+}
+
+/* Matches boundary-ui-demo's .area-pin.is-active exactly: a static outline
+   ring, no scale change and no animation — deliberately not the pulsing
+   .ops-map-marker.selected treatment used by the other markers on this map. */
+.coverage-pin.selected {
+  z-index: 4;
+  outline: 3px solid var(--atlas-navy);
+  outline-offset: 2px;
+}
+
+/* .publish-header > div:first-child (styles.css) is a column flex container,
+   so this needs align-self to avoid stretching to the full column width. */
+.reset-baseline {
+  align-self: flex-start;
+  margin-block-start: 4px;
+}
+
+/* Provenance disclosure: the backend already marks every regional record
+   synthetic and every responder demo-provisioned; this surfaces those real
+   fields (previously fetched and silently dropped) instead of leaving the
+   note confined to the Publish tab's one-line caption. Amber matches the
+   .data-provenance color already used there (styles.css), not a new color. */
+.provenance-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-block-start: 14px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--atlas-amber) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--atlas-amber) 45%, transparent);
+  border-radius: 7px;
+}
+
+.provenance-banner b {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--atlas-amber);
+  color: #2a1d08;
+  font-size: .68rem;
+  font-style: normal;
+}
+
+.provenance-banner span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #f0cf8a;
+  font-size: .72rem;
+  font-weight: 750;
+}
+
+.provenance-banner small {
+  color: #d9bd85;
+  font-size: .62rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.provenance-tag {
+  display: block;
+  margin-block-start: 2px;
+  color: #8b5318;
+  font-size: .58rem;
+  font-weight: 700;
+}
+
 @media (max-width: 1360px) {
   .selection-deck {
     grid-template-columns: 1.1fr .9fr;

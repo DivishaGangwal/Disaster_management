@@ -5,6 +5,7 @@ import {
   DEPLOYMENT,
   Flags,
   GeometryKind,
+  HazardType,
   InstructionCode,
   LocationSource,
   MessageType,
@@ -303,7 +304,7 @@ export class OperationsService {
     const packet =
       current.kind === 'hazard'
         ? buildHazard(context, current.objectId, version, Severity.URGENT, {
-            hazardType: 1,
+            hazardType: current.hazardType ?? HazardType.OTHER,
             geometryKind: GeometryKind.CACHED_REFERENCE,
             cachedGeometryRef: current.objectId,
             fallbackLabel: bounded(current.name, 64),
@@ -807,7 +808,7 @@ function resourceState(state: string): number {
 }
 
 function buildRegionalBroadcast(context: { sourceId: string; sourceClass: 3; nowS: number }, record: RegionalRecord) {
-  if (record.kind === 'hazard') return buildHazard(context, record.objectId, record.version, Severity.URGENT, { hazardType: 1, geometryKind: GeometryKind.CACHED_REFERENCE, cachedGeometryRef: record.objectId, fallbackLabel: bounded(record.name, 64) });
+  if (record.kind === 'hazard') return buildHazard(context, record.objectId, record.version, Severity.URGENT, { hazardType: record.hazardType ?? HazardType.OTHER, geometryKind: GeometryKind.CACHED_REFERENCE, cachedGeometryRef: record.objectId, fallbackLabel: bounded(record.name, 64) });
   if (record.kind === 'route') return buildRouteState(context, record.objectId, record.version, { state: record.state === 'blocked' ? RouteState.BLOCKED : record.state === 'restricted' ? RouteState.RESTRICTED : RouteState.OPEN, fallbackInstruction: bounded(`${record.name}: ${record.state}`, 80) });
   return buildResourceRecord(context, resourceMessageType(record.kind), record.objectId, record.version, {
     state: resourceState(record.state),

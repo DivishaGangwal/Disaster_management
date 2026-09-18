@@ -1,4 +1,4 @@
-import type { CampaignState, DeploymentRegionCode, IncidentState, WebRole } from '@dsm/contracts';
+import type { CampaignState, DeploymentRegionCode, HazardTypeValue, IncidentState, WebRole } from '@dsm/contracts';
 
 export type SectionKey = 'coordinate' | 'publish' | 'campaigns' | 'wavepx-transmission' | 'network';
 
@@ -52,6 +52,8 @@ export interface RegionalRecord {
   readonly version: number;
   readonly updatedAtMs: number;
   readonly synthetic: true;
+  /** Set only when kind === 'hazard'. Absent on older/legacy records. */
+  readonly hazardType?: HazardTypeValue;
 }
 
 export interface Campaign {

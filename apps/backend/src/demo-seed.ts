@@ -1,5 +1,6 @@
 import {
   EmergencyCategory,
+  HazardType,
   LocationSource,
   Mobility,
   ReplyCapability,
@@ -45,8 +46,8 @@ const REGIONAL: readonly RegionalRecord[] = [
   regional('MUM-SFZ-MALABAR', 'safe-zone', 'Malabar Hill (High Ground)', 'Malabar Hill', 'open', 18.9520, 72.8078),
   regional('MUM-SFZ-POWAI', 'safe-zone', 'Powai Elevated Zone', 'Powai', 'open', 19.1177, 72.9060),
   regional('MUM-SFZ-AAREY', 'safe-zone', 'Aarey Colony High Ground', 'Aarey', 'open', 19.1548, 72.8758),
-  regional('MUM-HZD-KURLA', 'hazard', 'Kurla Flood Watch Sector', 'Kurla', 'active', 19.0658, 72.8782),
-  regional('MUM-HZD-MITHI', 'hazard', 'Mithi River Flood Watch', 'Mumbai Suburban', 'watch', 19.0710, 72.8840),
+  regional('MUM-HZD-KURLA', 'hazard', 'Kurla Flood Watch Sector', 'Kurla', 'active', 19.0658, 72.8782, HazardType.FLOOD),
+  regional('MUM-HZD-MITHI', 'hazard', 'Mithi River Flood Watch', 'Mumbai Suburban', 'watch', 19.0710, 72.8840, HazardType.FLOOD),
   regional('MUM-RTE-WE', 'route', 'Western Express Highway Corridor', 'Western Suburbs', 'open', 18.8980, 72.8251),
   regional('MUM-RTE-EE', 'route', 'Eastern Freeway Corridor', 'Eastern Suburbs', 'open', 18.9320, 72.8370),
   regional('MUM-RTE-LBS', 'route', 'LBS Marg East Corridor', 'Eastern Suburbs', 'open', 19.0070, 72.8810),
@@ -218,6 +219,7 @@ function regional(
   state: string,
   latitude: number,
   longitude: number,
+  hazardType?: RegionalRecord['hazardType'],
 ): RegionalRecord {
   return {
     objectId,
@@ -230,5 +232,6 @@ function regional(
     version: 1,
     updatedAtMs: Date.now(),
     synthetic: true,
+    ...(hazardType !== undefined ? { hazardType } : {}),
   };
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { e7ToFloat } from './coordinates';
+import { directionLabel } from './formatters';
 import type { PacketStreamItem } from './types';
 
 type InspectorView = 'decoded' | 'route' | 'raw';
@@ -57,5 +58,4 @@ export function DataInspector({ packet, compact = false }: { packet?: PacketStre
 
 function Evidence({ label, value }: { label: string; value: string }) { return <div><dt>{label}</dt><dd>{value}</dd></div>; }
 function CodeBlock({ title, value, copied, onCopy }: { title: string; value: string; copied: boolean; onCopy: () => void }) { return <section className="code-evidence"><header><h4>{title}</h4><button onClick={onCopy}>{copied ? 'Copied' : 'Copy'}</button></header><pre>{value}</pre></section>; }
-function directionLabel(value: PacketStreamItem['direction']): string { return ({ 'mesh-local': 'Mesh local', 'mesh-to-internet': 'Mesh to internet', 'internet-to-mesh': 'Internet to mesh', 'radio-to-mesh': 'Radio to mesh' })[value]; }
 function formatEpoch(value: number): string { return new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'medium' }).format(value); }

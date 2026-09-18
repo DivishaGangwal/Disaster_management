@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { BackendStore } from './services.js';
 import { IncidentReducer } from '@dsm/incident';
-import type { MapOperation } from '@dsm/contracts';
+import type { MapOperation, HazardTypeValue } from '@dsm/contracts';
 
 export interface ResponderRecord {
   readonly responderRef: string;
@@ -29,6 +29,8 @@ export interface RegionalRecord {
   readonly version: number;
   readonly updatedAtMs: number;
   readonly synthetic: true;
+  /** Set only when kind === 'hazard'. Undefined on older/legacy records restored from a snapshot taken before this field existed. */
+  readonly hazardType?: HazardTypeValue;
 }
 
 export interface CampaignRecord {
