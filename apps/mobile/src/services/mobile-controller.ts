@@ -25,8 +25,9 @@ import {
   type Tier2RawFrame,
   type TransportKind,
   type DiagnosticEvent,
+  STORAGE,
 } from '@dsm/contracts';
-import { buildCheckinResponse, buildMeshChat, buildResponderState, buildSosCancel, buildSosCreate, buildSosUpdate, decodePacket, floatToE7, newNodeToken, newSourceId, toEpochS } from '@dsm/codec';
+import { buildCheckinResponse, buildMeshChat, buildResponderState, buildSosCancel, buildSosCreate, buildSosUpdate, decodePacket, fitText, floatToE7, newNodeToken, newSourceId, toEpochS } from '@dsm/codec';
 import { MemoryEventSink } from '@dsm/store';
 import { createNativeTransport, createNativeWavePxAudioInput, requestNativeWavePxPermission } from '@dsm/android-radio-bridge';
 import { HttpGatewayClient } from '@dsm/gateway-client';
@@ -50,6 +51,8 @@ export interface SosDraft {
   injured?: number;
   mobility: number;
   shortNote?: string;
+  /** Two bytes on the wire; each receiver renders it in their own language. */
+  preparedPhraseId?: number;
   language?: string;
 }
 
@@ -69,6 +72,7 @@ class MobileController {
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private database?: Awaited<ReturnType<typeof openMobileRepositories>>['database'];
   private roleReconfiguration: Promise<AppRuntime> | undefined;
+  private maintenanceTimer?: ReturnType<typeof setInterval>;
 
   async initialize(role: UserRole = useAppStore.getState().role) {
     if (this.runtime) return this.runtime;
@@ -90,6 +94,7 @@ class MobileController {
     if (!force && this.runtime?.engine.profile.role === role) return this.runtime;
     const resumeRelay = this.runtime?.relay.isRunning ?? false;
     this.stopGatewaySync();
+    this.stopMaintenance();
     await this.stopWavePxListening();
     this.removeWavePxFrameListener?.();
     this.removeWavePxFrameListener = undefined;
@@ -129,6 +134,7 @@ class MobileController {
   /** Stop every foreground/background capability before logout or teardown. */
   async shutdown() {
     this.stopGatewaySync();
+    this.stopMaintenance();
     clearTimeout(this.refreshTimer);
     this.refreshTimer = undefined;
     if (this.wavePxInput) await this.stopWavePxListening().catch(() => undefined);
@@ -162,6 +168,39 @@ class MobileController {
     await this.syncGateway(false);
     if (generation !== this.gatewaySyncGeneration || this.gatewaySyncTimer) return;
     this.gatewaySyncTimer = setInterval(() => { void this.syncGateway(false); }, GATEWAY.SYNC_INTERVAL_MS);
+  }
+
+  /**
+   * Runs the housekeeping pass on a timer.
+   *
+   * maintain() used to be called exactly once, here at startup, and never
+   * again -- so on a device that stayed open, retention expiry never ran and
+   * the two one-directional queue values were never corrected. A node that had
+   * ever held an SOS kept advertising `highestWaitingPriority = 0`
+   * (life-critical waiting) for the rest of the session, and `inventoryHint`
+   * drifted permanently the first time anything was evicted. The session skip
+   * now trusts that hint, so its accuracy is load-bearing rather than cosmetic.
+   *
+   * The advertisement is republished afterwards because both values it carries
+   * may have just changed.
+   */
+  private startMaintenance(runtime: AppRuntime) {
+    if (this.maintenanceTimer) return;
+    this.maintenanceTimer = setInterval(() => {
+      void (async () => {
+        try {
+          await runtime.engine.maintain(Date.now());
+          await runtime.relay.refreshAdvertisement();
+        } catch {
+          // Housekeeping must never take the app down; the next tick retries.
+        }
+      })();
+    }, STORAGE.MAINTENANCE_INTERVAL_MS);
+  }
+
+  stopMaintenance() {
+    clearInterval(this.maintenanceTimer);
+    this.maintenanceTimer = undefined;
   }
 
   stopGatewaySync() {
@@ -229,6 +268,7 @@ class MobileController {
     state.setActiveIncidentId(rebuilt.activeIncidentId);
     state.setHasActiveSos(Boolean(rebuilt.activeIncidentId));
     await runtime.engine.maintain(Date.now());
+    this.startMaintenance(runtime);
     await this.refresh(runtime);
     void this.refreshOfflineMap();
     void this.startGatewaySync();
@@ -407,24 +447,41 @@ class MobileController {
     const state = useAppStore.getState();
     const existing = state.activeIncidentId;
     const location = await bestEffortLocation();
+    const requestedNote = draft.shortNote ?? '';
     let result;
+    let noteTruncated = false;
     if (existing) {
       this.sequence += 1;
-      const packet = buildSosUpdate(context(runtime), existing, this.sequence, boundedSeverity(draft.severity), {
-        category: boundedCategory(draft.category), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
-        mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))), ...(draft.injured !== undefined ? { injured: draft.injured } : {}),
-        ...(draft.shortNote ? { shortNote: draft.shortNote } : {}), ...(location ? { location } : {}),
-      });
-      result = await runtime.engine.createLocal(packet, existing);
+      // The note shares the 180-byte payload budget with everything else here,
+      // and Devanagari costs 3 bytes a character -- so ask the encoder how much
+      // fits instead of guessing. Before this, an over-budget note threw a
+      // RangeError out of the builder, BEFORE validation, and the whole SOS
+      // update was lost rather than merely shortened.
+      const fitted = fitText(requestedNote, (note) =>
+        buildSosUpdate(context(runtime), existing, this.sequence, boundedSeverity(draft.severity), {
+          category: boundedCategory(draft.category), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
+          mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))), ...(draft.injured !== undefined ? { injured: draft.injured } : {}),
+          ...(note ? { shortNote: note } : {}),
+          ...(draft.preparedPhraseId !== undefined ? { preparedPhraseId: draft.preparedPhraseId } : {}),
+          ...(location ? { location } : {}),
+        }),
+      );
+      noteTruncated = fitted.truncated;
+      result = await runtime.engine.createLocal(fitted.value, existing);
     } else {
       const incidentId = `INC-${Date.now().toString(36).toUpperCase()}-${runtime.engine.nodeToken}`;
-      const packet = buildSosCreate(context(runtime), {
-        incidentId, category: boundedCategory(draft.category), severity: boundedSeverity(draft.severity), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
-        injured: Math.max(0, Math.min(999, Math.trunc(draft.injured ?? 0))), mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))),
-        location: location ?? { source: LocationSource.UNKNOWN, ageS: 0 }, replyCapabilities: ReplyCapability.TIER1_BLE,
-        ...(draft.shortNote ? { shortNote: draft.shortNote } : {}), ...(draft.language ? { language: draft.language } : {}),
-      });
-      result = await runtime.engine.createLocal(packet, incidentId);
+      const fitted = fitText(requestedNote, (note) =>
+        buildSosCreate(context(runtime), {
+          incidentId, category: boundedCategory(draft.category), severity: boundedSeverity(draft.severity), peopleTotal: Math.max(0, Math.min(999, Math.trunc(draft.peopleTotal))),
+          injured: Math.max(0, Math.min(999, Math.trunc(draft.injured ?? 0))), mobility: Math.max(0, Math.min(4, Math.trunc(draft.mobility))),
+          location: location ?? { source: LocationSource.UNKNOWN, ageS: 0 }, replyCapabilities: ReplyCapability.TIER1_BLE,
+          ...(note ? { shortNote: note } : {}),
+          ...(draft.preparedPhraseId !== undefined ? { preparedPhraseId: draft.preparedPhraseId } : {}),
+          ...(draft.language ? { language: draft.language } : {}),
+        }),
+      );
+      noteTruncated = fitted.truncated;
+      result = await runtime.engine.createLocal(fitted.value, incidentId);
       if (result.accepted) state.setActiveIncidentId(incidentId);
     }
     if (!result.validation.ok) throw new Error(result.validation.reason);
@@ -435,7 +492,7 @@ class MobileController {
     await runtime.relay.refreshAdvertisement();
     await this.refresh(runtime);
     void this.syncGateway(false);
-    return result;
+    return { ...result, noteTruncated };
   }
 
   async cancelSos() {
@@ -732,6 +789,10 @@ class MobileController {
         ...(incident.delivery.arrivedAtS !== undefined ? { arrivedAtS: incident.delivery.arrivedAtS } : {}),
         ...(incident.delivery.resolvedAtS !== undefined ? { resolvedAtS: incident.delivery.resolvedAtS } : {}),
       },
+      // Both were reduced from the packet and then dropped here, which is why
+      // a note sent from one handset was never visible on any other.
+      ...(incident.shortNote !== undefined ? { shortNote: incident.shortNote } : {}),
+      ...(incident.preparedPhraseId !== undefined ? { preparedPhraseId: incident.preparedPhraseId } : {}),
       updatedAtS: incident.updatedAtS,
     }; });
     if (JSON.stringify(state.runtimeIncidents) !== JSON.stringify(newIncidents)) {

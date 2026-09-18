@@ -27,8 +27,35 @@ export interface CustodyRecord {
   readonly copyBudgetRemaining: number;
   readonly copiesMade: number;
   readonly lastOfferedAtMs?: number;
+  /**
+   * Global "do not offer before" stamp. Retained for retry backoff after a
+   * FAILED contact; it is NOT set by a successful offer any more.
+   *
+   * It used to be written on every successful transfer, which made a packet
+   * handed to one neighbour ineligible for EVERY neighbour for the whole class
+   * cooldown -- and because `listRelayable` reads the same field, it also
+   * dropped the packet out of this node's INVENTORY announcement. Per-peer
+   * pacing lives in `offeredTo`, which is what CLASS_BUDGETS.retryCooldownS
+   * always described.
+   */
   readonly nextEligibleAtMs?: number;
-  /** Rotating tokens of neighbours known to already hold this packet. */
+  /**
+   * Last offer time per peer token, for per-peer retry pacing.
+   *
+   * "Seconds before the same packet may be offered to the SAME NEIGHBOR
+   * again" (CLASS_BUDGETS.retryCooldownS) -- one neighbour's cooldown must
+   * never gate another's.
+   */
+  readonly offeredTo?: Readonly<Record<string, number>>;
+  /**
+   * Rotating tokens of neighbours CONFIRMED to hold this packet.
+   *
+   * Only a LINK_RECEIPT may add to this list. Writing a peer here when the
+   * record was merely written to the link marked it as a holder of a packet it
+   * may have rejected at any of the fifteen validation gates -- and since
+   * nothing prunes the list, the NEIGHBOR_ALREADY_HAS gate then refused to
+   * offer that packet to that peer ever again.
+   */
   readonly knownHolders: readonly string[];
   readonly uploadState: 'not-eligible' | 'queued' | 'uploaded' | 'acknowledged';
   readonly linkReceiptCount: number;

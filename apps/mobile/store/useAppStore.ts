@@ -10,7 +10,7 @@ export type SelectedRadio = 'simulated' | 'BLE' | 'Bluetooth Classic';
 export type OfflinePackStatus = 'checking' | 'downloading' | 'ready' | 'not-downloaded' | 'error';
 export type ResponderWorkflowState = 'pending' | 'accepted' | 'declined' | 'en-route' | 'arrived' | 'resolved';
 export interface RuntimeIncidentDelivery { responderSeenAtS?: number; assignedAtS?: number; acceptedAtS?: number; enRouteAtS?: number; arrivedAtS?: number; resolvedAtS?: number; }
-export interface RuntimeIncident { id: string; category: number; severity: number; state: string; peopleTotal?: number; injured?: number; responderRef?: string; maxResponderHopCount?: number; delivery: RuntimeIncidentDelivery; updatedAtS: number; }
+export interface RuntimeIncident { id: string; category: number; severity: number; state: string; peopleTotal?: number; injured?: number; responderRef?: string; maxResponderHopCount?: number; shortNote?: string; preparedPhraseId?: number; delivery: RuntimeIncidentDelivery; updatedAtS: number; }
 export interface RuntimeMapObject { objectId: string; kind: string; label: string; state?: number; latE7?: number; lonE7?: number; asOfS: number; provenance: string; }
 export interface RuntimeDiagnostic {
   category: string;

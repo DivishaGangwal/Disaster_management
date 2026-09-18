@@ -54,6 +54,10 @@ const RULES: Readonly<Record<number, readonly Rule[]>> = {
     { kind: 'location', field: 'location' },
     { kind: 'text', field: 'shortNote', maxBytes: FIELD_LIMITS.SHORT_NOTE_BYTES },
     { kind: 'text', field: 'language', maxBytes: FIELD_LIMITS.LANGUAGE_TAG_BYTES },
+    // Bounded well above the phrases this build knows: an id from a newer
+    // handset must be ACCEPTED and stored (so it relays onward intact) even
+    // though this device cannot render it.
+    { kind: 'int', field: 'preparedPhraseId', min: 0, max: FIELD_LIMITS.MAX_PREPARED_PHRASE_ID },
     { kind: 'array', field: 'helpCategories', maxItems: FIELD_LIMITS.MAX_HELP_CATEGORIES },
     { kind: 'int', field: 'batteryBand', min: 0, max: 3 },
   ],

@@ -5,15 +5,20 @@
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{
-  --paper:#f5f7f4; --card:#ffffff; --ink:#111820; --ink-2:#48535e; --ink-3:#78838e;
+  --paper:#f5f7f4; --card:#ffffff; --ink:#111820; --ink-2:#48535e; --ink-3:#6b7681;
   --rule:#d8ddd8; --rule-2:#ebeee9;
   --navy:#10365c; --saffron:#b4590f; --green:#0d6b41; --plum:#5c2f6b; --slate:#5b6b78;
   --bad:#a01f26; --bad-bg:#fbeeee; --ok-bg:#edf5ef; --warn:#8a6100;
   --mono:"IBM Plex Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
   --sans:"Public Sans",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  /* Side-column widths. Dragged by the separators, persisted per viewer. */
+  --w-left:224px; --w-right:404px;
 }
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;height:100%}
+/* Light-first by design (.impeccable.md). Declared so the browser renders
+   native controls and scrollbars to match instead of auto-darkening them. */
+html{color-scheme:light}
+html,body{margin:0;padding:0;height:100%;scrollbar-color:#ccd3cc transparent}
 body{font-family:var(--sans);background:var(--paper);color:var(--ink);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
 .app{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 :focus-visible{outline:2px solid var(--navy);outline-offset:1px}
@@ -40,9 +45,19 @@ header{display:flex;align-items:center;gap:16px;padding:8px 16px;background:var(
 .btn.wide{width:100%;margin-top:8px;padding:7px}
 
 /* ---------- main ---------- */
-main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
-.col{min-width:0;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--rule)}
-.col:last-child{border-right:0}
+main{display:grid;grid-template-columns:var(--w-left) 10px minmax(0,1fr) 10px var(--w-right);min-height:0}
+.col{min-width:0;min-height:0;display:flex;flex-direction:column}
+.col.collapsed{display:none}
+
+/* Column separator: drag to resize, button to collapse, double-click to reset.
+   The separator stays put when its column is collapsed, so the way back is
+   always where the way out was. */
+.resizer{position:relative;background:var(--card);cursor:col-resize;touch-action:none;display:flex;align-items:center;justify-content:center}
+.resizer::before{content:"";position:absolute;top:0;bottom:0;width:1px;background:var(--rule)}
+.resizer:hover::before,.resizer.dragging::before{background:var(--navy);width:2px}
+.resizer.locked{cursor:default}
+.rz-toggle{position:absolute;width:100%;height:40px;padding:0;border:1px solid var(--rule);border-radius:2px;background:var(--card);color:var(--ink-3);font:600 10px/1 var(--sans);cursor:pointer;z-index:2}
+.rz-toggle:hover{background:var(--navy);border-color:var(--navy);color:#fff}
 .col-head{padding:6px 13px;border-bottom:1px solid var(--rule);background:var(--card);display:flex;align-items:center;gap:10px;min-height:34px}
 .col-head h2{margin:0;font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-2)}
 .col-body{flex:1;min-height:0;overflow:auto;padding:11px 13px}
@@ -73,7 +88,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
 .preset small{font-size:10.5px;color:var(--ink-3);line-height:1.35}
 .preset[aria-pressed=true]{border-color:var(--navy);background:#eef4f9}
 .preset[aria-pressed=true] b{color:var(--navy)}
-.group-label{font-size:9.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#a4adb4;margin:9px 0 3px}
+.group-label{font-size:9.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3);margin:9px 0 3px}
 .group-label:first-of-type{margin-top:2px}
 
 #scenario-bar{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1}
@@ -109,6 +124,10 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
 .dev-sub{font:500 8.5px var(--mono);fill:var(--ink-3);paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
 .pip{stroke:#fff;stroke-width:1.5}
 .pip.gw{fill:var(--plum)}.pip.ear{fill:var(--saffron)}.pip.off{fill:#b9c1b9}
+.pip.uplink{fill:none;stroke:var(--plum);stroke-width:2}
+/* The coordination centre: a server on the internet, drawn off the field. */
+.centre-anchor rect{fill:#f4eef7;stroke:var(--plum);stroke-width:1;stroke-dasharray:4 3}
+.centre-anchor text{font:600 10px var(--sans);fill:var(--plum)}
 
 /* ---------- inspector ---------- */
 #insp-head{padding:6px 13px;border-bottom:1px solid var(--rule);background:var(--card);display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:34px}
@@ -178,7 +197,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
 .gates{display:flex;flex-direction:column}
 .gate{display:flex;align-items:center;gap:7px;padding:2.5px 8px;border-bottom:1px solid var(--rule-2);font-family:var(--mono);font-size:11px;color:var(--ink-3)}
 .gate:last-child{border-bottom:0}
-.gate .num{width:15px;text-align:right;font-size:9.5px;color:#a4adb4}
+.gate .num{width:15px;text-align:right;font-size:9.5px;color:var(--ink-3)}
 .gate .dot{width:8px;height:8px;border-radius:50%;background:#dfe3df;flex:0 0 auto}
 .gate.pass{color:var(--ink)}.gate.pass .dot{background:var(--green)}
 .gate.stop{color:var(--bad);background:var(--bad-bg);font-weight:600}.gate.stop .dot{background:var(--bad)}
@@ -218,7 +237,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
 .lrow:hover{background:#f4f6f2}
 .lrow.warn{color:var(--warn)}
 .lrow.err{color:var(--bad);background:var(--bad-bg)}
-.lt{width:46px;text-align:right;color:#a4adb4;flex:0 0 auto;font-variant-numeric:tabular-nums}
+.lt{width:46px;text-align:right;color:var(--ink-3);flex:0 0 auto;font-variant-numeric:tabular-nums}
 .lc{width:96px;flex:0 0 auto;color:var(--ink-3)}
 .lw{width:112px;flex:0 0 auto;overflow:hidden;text-overflow:ellipsis}
 .lw.clickable{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}
@@ -227,7 +246,11 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
 
 @media (max-width:1180px){
   .app{height:auto;min-height:100dvh}
+  /* Stacked: the columns are full width, so resizing has nothing to trade
+     against and a collapsed column would just be a missing section. */
   main{grid-template-columns:1fr}
+  .resizer{display:none}
+  .col.collapsed{display:flex}
   .col{border-right:0;border-bottom:1px solid var(--rule)}
   .col-body{overflow:visible}
   .stage-wrap{height:58vh}
@@ -235,6 +258,21 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
 }
 @media (max-width:700px){
   #stats{display:none}
+}
+
+/*
+ * Reduced motion. The packet-flight and audio-burst animations are already
+ * suppressed in sim.js via matchMedia; this covers the CSS side -- hover and
+ * state transitions -- so the whole surface honours the preference, not half
+ * of it. Operators running this under stress should never be chasing movement.
+ */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{
+    animation-duration:.001ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.001ms !important;
+    scroll-behavior:auto !important;
+  }
 }
 </style>
 
@@ -253,10 +291,14 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
 </header>
 
 <main>
-  <section class="col">
+  <section class="col" id="col-left">
     <div class="col-head"><h2>Build</h2></div>
     <div class="col-body" id="palette"></div>
   </section>
+
+  <div class="resizer" id="rz-left" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the build panel">
+    <button class="rz-toggle" id="rz-toggle-left" type="button" aria-expanded="true" aria-controls="col-left">&lsaquo;</button>
+  </div>
 
   <section class="col">
     <div class="col-head">
@@ -268,7 +310,11 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     </div>
   </section>
 
-  <section class="col">
+  <div class="resizer" id="rz-right" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the inspector panel">
+    <button class="rz-toggle" id="rz-toggle-right" type="button" aria-expanded="true" aria-controls="col-right">&rsaquo;</button>
+  </div>
+
+  <section class="col" id="col-right">
     <div id="insp-head"></div>
     <div class="col-body" id="insp-body"></div>
   </section>
@@ -329,6 +375,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     CheckinStatus: () => CheckinStatus,
     DEFAULT_PRIORITY: () => DEFAULT_PRIORITY,
     DELIVERY_STATE_COPY: () => DELIVERY_STATE_COPY,
+    DEPLOYMENT: () => DEPLOYMENT,
     DIGEST_PREFIX_BYTES: () => DIGEST_PREFIX_BYTES,
     ENVELOPE: () => ENVELOPE,
     EmergencyCategory: () => EmergencyCategory,
@@ -1050,6 +1097,32 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     RESOURCE_ADAPTATION: "resource-adaptation"
   };
 
+  // packages/contracts/dist/deployment.js
+  var DEPLOYMENT = {
+    productName: "National Disaster Operations Network",
+    platformScope: "India",
+    regionCode: "IN-MH",
+    regionName: "Mumbai",
+    stateName: "Maharashtra",
+    operationalLabel: "Mumbai Operational Region",
+    contentPackId: "PACK-IN-MH-MUM-OPS",
+    contentPackVersion: 1,
+    backendIdentity: "dsm-coordination-v1",
+    defaultDatabaseFile: "mumbai-operations.sqlite",
+    developmentOperationsKey: "mumbai-operations-local",
+    languages: ["en", "hi", "mr"],
+    map: {
+      minLatE7: 1888e5,
+      minLonE7: 7277e5,
+      maxLatE7: 193e6,
+      maxLonE7: 7299e5,
+      centerLat: 19.09,
+      centerLon: 72.85,
+      minZoom: 8,
+      maxZoom: 14
+    }
+  };
+
   // packages/codec/dist/index.js
   var dist_exports2 = {};
   __export(dist_exports2, {
@@ -1063,6 +1136,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     HEADER_BYTES: () => HEADER_BYTES,
     HEADER_OFFSETS: () => HEADER_OFFSETS,
     INVENTORY_ENTRY_FIELDS: () => INVENTORY_ENTRY_FIELDS,
+    INVENTORY_ID_PREFIX_BYTES: () => INVENTORY_ID_PREFIX_BYTES,
     LOCATION_FIELDS: () => LOCATION_FIELDS,
     MessageType: () => MessageType,
     NESTED_FIELD_MAPS: () => NESTED_FIELD_MAPS,
@@ -1102,12 +1176,15 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     newNodeToken: () => newNodeToken,
     newPacketId: () => newPacketId,
     newSourceId: () => newSourceId,
+    packInventoryIds: () => packInventoryIds,
+    packetIdPrefixKey: () => packetIdPrefixKey,
     payloadDigest: () => payloadDigest,
     reencode: () => reencode,
     reverseFieldMap: () => reverseFieldMap,
     sha256Hex: () => sha256Hex,
     toEpochS: () => toEpochS,
-    toHex: () => toHex2
+    toHex: () => toHex2,
+    unpackInventoryIds: () => unpackInventoryIds
   });
 
   // tools/mesh-simulator/bundler/shim-crypto.mjs
@@ -1327,6 +1404,36 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
   }
   function newNodeToken() {
     return toHex2(randomBytes(4));
+  }
+
+  // packages/codec/dist/inventory-ids.js
+  var INVENTORY_ID_PREFIX_BYTES = 8;
+  var PREFIX_CHARS = INVENTORY_ID_PREFIX_BYTES * 2;
+  function packetIdPrefixKey(packetId) {
+    return packetId.slice(0, PREFIX_CHARS).toLowerCase();
+  }
+  function packInventoryIds(packetIds) {
+    const out = new Uint8Array(packetIds.length * INVENTORY_ID_PREFIX_BYTES);
+    packetIds.forEach((packetId, index) => {
+      const base = index * INVENTORY_ID_PREFIX_BYTES;
+      for (let byte = 0; byte < INVENTORY_ID_PREFIX_BYTES; byte += 1) {
+        out[base + byte] = Number.parseInt(packetId.slice(byte * 2, byte * 2 + 2), 16) || 0;
+      }
+    });
+    return out;
+  }
+  function unpackInventoryIds(blob) {
+    const keys = [];
+    const complete = Math.floor(blob.length / INVENTORY_ID_PREFIX_BYTES);
+    for (let index = 0; index < complete; index += 1) {
+      const base = index * INVENTORY_ID_PREFIX_BYTES;
+      let key = "";
+      for (let byte = 0; byte < INVENTORY_ID_PREFIX_BYTES; byte += 1) {
+        key += blob[base + byte].toString(16).padStart(2, "0");
+      }
+      keys.push(key);
+    }
+    return keys;
   }
 
   // packages/codec/dist/coordinates.js
@@ -1623,7 +1730,9 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     entries: 2,
     terminalIds: 3,
     queueEpoch: 4,
-    truncated: 5
+    truncated: 5,
+    /** Compact 8-byte ID prefixes; see inventory-ids.ts. Supersedes criticalIds. */
+    idPrefixes: 6
   };
   var PACKET_REQUEST = { packetIds: 1, fragmentRequests: 2 };
   var NETWORK_STATUS_OBSERVATION = {
@@ -1688,8 +1797,12 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     FALSE: 4,
     TRUE: 5,
     ARRAY: 6,
-    MAP: 7
+    MAP: 7,
+    STRING_MAP: 8
   };
+  var MAX_DYNAMIC_MAP_ITEMS = 32;
+  var MAX_DYNAMIC_KEY_BYTES = 64;
+  var DYNAMIC_MAP_FIELDS = /* @__PURE__ */ new Set(["fields"]);
   var DEFAULT_LIMITS = {
     maxBytes: 4096,
     maxTextBytes: 512,
@@ -1698,7 +1811,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
   };
   var textEncoder = new TextEncoder();
   var textDecoder = new TextDecoder("utf-8", { fatal: true });
-  function writeValue(w, value, limits, depth, nestedMap) {
+  function writeValue(w, value, limits, depth, nestedMap, dynamicMap = false) {
     if (depth > limits.maxDepth)
       throw new RangeError("payload nesting exceeds maxDepth");
     if (typeof value === "boolean") {
@@ -1745,6 +1858,10 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       return;
     }
     if (typeof value === "object" && value !== null) {
+      if (dynamicMap) {
+        writeDynamicMap(w, value, limits, depth + 1);
+        return;
+      }
       if (!nestedMap) {
         throw new Error("nested object has no registered field map; add it to NESTED_FIELD_MAPS before encoding");
       }
@@ -1753,6 +1870,25 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       return;
     }
     throw new TypeError(`unsupported payload value type: ${typeof value}`);
+  }
+  function writeDynamicMap(w, source, limits, depth) {
+    const entries = Object.entries(source).filter((entry) => entry[1] !== void 0 && entry[1] !== null);
+    if (entries.length > MAX_DYNAMIC_MAP_ITEMS)
+      throw new RangeError("dynamic map exceeds item limit");
+    entries.sort(([left], [right]) => left.localeCompare(right, "en"));
+    w.u8(TAG.STRING_MAP);
+    w.uvarint(entries.length);
+    for (const [key, value] of entries) {
+      const keyBytes = textEncoder.encode(key);
+      if (keyBytes.length === 0 || keyBytes.length > MAX_DYNAMIC_KEY_BYTES)
+        throw new RangeError("dynamic map key exceeds byte limit");
+      w.uvarint(keyBytes.length);
+      w.bytes(keyBytes);
+      if (typeof value === "object" && value !== null && !(value instanceof Uint8Array) && !Array.isArray(value)) {
+        throw new TypeError("dynamic map values must be bounded scalars, bytes, or scalar arrays");
+      }
+      writeValue(w, value, limits, depth);
+    }
   }
   function writeFieldsBody(w, source, map, limits, depth) {
     const entries = [];
@@ -1769,7 +1905,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     w.uvarint(entries.length);
     for (const entry of entries) {
       w.uvarint(entry.key);
-      writeValue(w, entry.value, limits, depth, NESTED_FIELD_MAPS[entry.name]);
+      writeValue(w, entry.value, limits, depth, NESTED_FIELD_MAPS[entry.name], DYNAMIC_MAP_FIELDS.has(entry.name));
     }
   }
   function encodeFields(payload, map, limits = DEFAULT_LIMITS) {
@@ -1813,9 +1949,29 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       }
       case TAG.MAP:
         return readFieldsBody(r, nestedMap, limits, depth + 1);
+      case TAG.STRING_MAP:
+        return readDynamicMap(r, limits, depth + 1);
       default:
         throw new RangeError(`unknown value tag ${tag}`);
     }
+  }
+  function readDynamicMap(r, limits, depth) {
+    const count = r.uvarint();
+    if (count > MAX_DYNAMIC_MAP_ITEMS)
+      throw new RangeError("dynamic map count exceeds item limit");
+    const out = {};
+    let previous = "";
+    for (let i = 0; i < count; i += 1) {
+      const length = r.uvarint();
+      if (length === 0 || length > MAX_DYNAMIC_KEY_BYTES)
+        throw new RangeError("dynamic map key exceeds byte limit");
+      const key = textDecoder.decode(r.bytes(length, MAX_DYNAMIC_KEY_BYTES));
+      if (i > 0 && key.localeCompare(previous, "en") <= 0)
+        throw new RangeError("dynamic map keys are not canonical");
+      previous = key;
+      out[key] = readValue(r, limits, depth);
+    }
+    return out;
   }
   function readFieldsBody(r, map, limits, depth) {
     const count = r.uvarint();
@@ -3305,7 +3461,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
   function forwardingUtility(candidate, ctx) {
     const { packet, custody } = candidate;
     const header = packet.header;
-    if (ctx.peerInventory.has(candidate.packetId)) {
+    if (ctx.peerInventory.has(packetIdPrefixKey(candidate.packetId))) {
       return refuse(PolicyReason.NEIGHBOR_ALREADY_HAS);
     }
     if (custody.knownHolders.includes(ctx.peer.peerToken)) {
@@ -3326,6 +3482,9 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     if (ctx.localBatteryBand <= 0 && header.priority > Priority.RESPONSE_CONTROL) {
       return refuse(PolicyReason.BATTERY_RESTRICTED);
     }
+    if (ctx.peer.batteryBand !== void 0 && ctx.peer.batteryBand <= 0 && header.priority > Priority.RESPONSE_CONTROL) {
+      return refuse(PolicyReason.BATTERY_RESTRICTED);
+    }
     const gatewayFresh = ctx.peer.gatewayProven && ctx.nowMs - ctx.peer.lastSeenAtMs <= FRESHNESS.GATEWAY_PROOF_S * 1e3;
     const gateway = gatewayFresh && isUploadEligible(header.priority) ? 1 : 0;
     const attempts = ctx.peer.sessionsCompleted + ctx.peer.sessionsFailed;
@@ -3336,7 +3495,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     const ageS = Math.max(0, ctx.nowMs / 1e3 - header.createdAt);
     const ttl = Math.max(1, header.expiresAt - header.createdAt);
     const age = Math.min(1, ageS / ttl);
-    const battery = ctx.localBatteryBand / 3;
+    const battery = Math.min(ctx.localBatteryBand, ctx.peer.batteryBand ?? ctx.localBatteryBand) / 3;
     const components = {
       gateway: gateway * UTILITY_WEIGHTS.gatewayProven,
       novelty: novelty * UTILITY_WEIGHTS.novelty,
@@ -4035,6 +4194,8 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
   // packages/mapkit/dist/index.js
   var dist_exports8 = {};
   __export(dist_exports8, {
+    ASSAM_CONTENT_PACK: () => ASSAM_CONTENT_PACK,
+    MUMBAI_CONTENT_PACK: () => MUMBAI_CONTENT_PACK,
     MapProjection: () => MapProjection,
     PackResolver: () => PackResolver,
     freshnessOf: () => freshnessOf,
@@ -4073,6 +4234,12 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     }
     resolveForm(objectId) {
       return this.formsById.get(objectId);
+    }
+    baselineObjects() {
+      return this.pack.objects;
+    }
+    baselineRoutes() {
+      return this.pack.routes;
     }
     phrase(phraseId, language) {
       const entry = this.pack.phrases.find((p) => p.phraseId === phraseId);
@@ -4137,6 +4304,42 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     missingObjectIds = /* @__PURE__ */ new Set();
     constructor(resolver) {
       this.resolver = resolver;
+      if (!resolver)
+        return;
+      const asOfS = Math.floor(resolver.manifest.createdAtMs / 1e3);
+      for (const object of resolver.baselineObjects()) {
+        const kind = ["shelter", "medical", "food-water", "safe-zone", "help-centre"].includes(object.type) ? "resource" : "content";
+        this.objects.set(`obj:${object.objectId}`, {
+          objectId: object.objectId,
+          kind,
+          label: object.name,
+          ...object.latE7 !== void 0 ? { latE7: object.latE7 } : {},
+          ...object.lonE7 !== void 0 ? { lonE7: object.lonE7 } : {},
+          ...object.baselineState !== void 0 ? { state: object.baselineState } : {},
+          version: 0,
+          provenance: "base-pack",
+          causedByPacketId: `PACK:${resolver.manifest.packId}`,
+          asOfS,
+          tombstoned: false,
+          missingFromPack: false
+        });
+      }
+      for (const route of resolver.baselineRoutes()) {
+        this.objects.set(`rte:${route.objectId}`, {
+          objectId: route.objectId,
+          kind: "route",
+          label: route.name,
+          latE7: route.fromLatE7,
+          lonE7: route.fromLonE7,
+          state: route.baselineState,
+          version: 0,
+          provenance: "base-pack",
+          causedByPacketId: `PACK:${resolver.manifest.packId}`,
+          asOfS,
+          tombstoned: false,
+          missingFromPack: false
+        });
+      }
     }
     apply(op) {
       const result = this.applyInner(op);
@@ -4632,6 +4835,131 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     return typeof value === "string" ? value : void 0;
   }
 
+  // packages/mapkit/dist/assam-pack.js
+  var ASSAM_CONTENT_PACK = {
+    manifest: {
+      packId: "PACK-IN-AS-DEMO",
+      packVersion: 1,
+      regionCode: "IN-AS",
+      regionName: "Assam",
+      bounds: { minLatE7: 2409e5, minLonE7: 8965e5, maxLatE7: 282e6, maxLonE7: 9615e5 },
+      createdAtMs: Date.UTC(2026, 7, 23),
+      schemaVersion: 1,
+      baseMapArtifact: "openfreemap-liberty-assam-z5-z12",
+      languages: ["en", "as", "bn", "hi"],
+      integrity: "synthetic-assam-operational-registry-v1",
+      sizeBytes: 0,
+      readiness: "ready",
+      counts: { shelter: 5, medical: 4, "food-water": 3, "safe-zone": 3, "help-centre": 4, route: 4, region: 1, guide: 2, form: 1, phrase: 4 },
+      sourceNote: "Synthetic hackathon operational registry at approximate Assam city anchors. Basemap is downloaded separately through the configured MapLibre style; verify and replace facilities with authority-issued data before deployment."
+    },
+    objects: [
+      { objectId: "AS-SHL-GHY", type: "shelter", name: "Guwahati Flood Relief Hub (demo)", latE7: 26144e4, lonE7: 91686e4, baselineState: 1 },
+      { objectId: "AS-SHL-SIL", type: "shelter", name: "Silchar Community Shelter (demo)", latE7: 24733e4, lonE7: 92878e4, baselineState: 1 },
+      { objectId: "AS-SHL-DBR", type: "shelter", name: "Dibrugarh Relief Shelter (demo)", latE7: 27472e4, lonE7: 94912e4, baselineState: 1 },
+      { objectId: "AS-SHL-JOR", type: "shelter", name: "Jorhat Transit Shelter (demo)", latE7: 2675e5, lonE7: 94203e4, baselineState: 1 },
+      { objectId: "AS-SHL-TEZ", type: "shelter", name: "Tezpur Emergency Shelter (demo)", latE7: 26652e4, lonE7: 92392e4, baselineState: 1 },
+      { objectId: "AS-MED-GHY", type: "medical", name: "Guwahati Medical Coordination Point (demo)", latE7: 26112e4, lonE7: 91721e4, baselineState: 1 },
+      { objectId: "AS-MED-SIL", type: "medical", name: "Silchar Medical Post (demo)", latE7: 24756e4, lonE7: 92801e4, baselineState: 1 },
+      { objectId: "AS-MED-DBR", type: "medical", name: "Dibrugarh Medical Post (demo)", latE7: 27485e4, lonE7: 94905e4, baselineState: 1 },
+      { objectId: "AS-MED-TEZ", type: "medical", name: "Tezpur Medical Post (demo)", latE7: 26633e4, lonE7: 92387e4, baselineState: 1 },
+      { objectId: "AS-FWD-GHY", type: "food-water", name: "Guwahati Supply Distribution (demo)", latE7: 26185e4, lonE7: 91745e4, baselineState: 1 },
+      { objectId: "AS-FWD-NGN", type: "food-water", name: "Nagaon Food and Water Point (demo)", latE7: 26348e4, lonE7: 92684e4, baselineState: 1 },
+      { objectId: "AS-FWD-DHU", type: "food-water", name: "Dhubri Supply Point (demo)", latE7: 2602e5, lonE7: 89974e4, baselineState: 1 },
+      { objectId: "AS-SFZ-KAZ", type: "safe-zone", name: "Kaziranga Evacuation Assembly (demo)", latE7: 26577e4, lonE7: 9341e5, baselineState: 1 },
+      { objectId: "AS-SFZ-HFL", type: "safe-zone", name: "Haflong High-Ground Assembly (demo)", latE7: 25165e4, lonE7: 93017e4, baselineState: 1 },
+      { objectId: "AS-SFZ-DPH", type: "safe-zone", name: "Diphu Assembly Area (demo)", latE7: 25843e4, lonE7: 93292e4, baselineState: 1 },
+      { objectId: "AS-HLP-GHY", type: "help-centre", name: "Assam State Help Centre \u2014 Guwahati (demo)", latE7: 26115e4, lonE7: 91708e4, baselineState: 1 },
+      { objectId: "AS-HLP-BRP", type: "help-centre", name: "Barpeta Help Desk (demo)", latE7: 26322e4, lonE7: 91006e4, baselineState: 1 },
+      { objectId: "AS-HLP-LKP", type: "help-centre", name: "North Lakhimpur Help Desk (demo)", latE7: 27238e4, lonE7: 94099e4, baselineState: 1 },
+      { objectId: "AS-HLP-KRB", type: "help-centre", name: "Karimganj Help Desk (demo)", latE7: 24865e4, lonE7: 92355e4, baselineState: 1 },
+      { objectId: "AS-REGION", type: "region", name: "Assam State Operational Area", latE7: 264e6, lonE7: 928e6 },
+      { objectId: "AS-GUIDE-FLOOD", type: "guide", name: "Assam flood safety guide" },
+      { objectId: "AS-GUIDE-LAND", type: "guide", name: "Landslide and road isolation guide" },
+      { objectId: "AS-FORM-CHECKIN", type: "form", name: "Offline household check-in" }
+    ],
+    routes: [
+      { objectId: "AS-RTE-GHY-TEZ", name: "Guwahati\u2013Tezpur corridor (demo)", fromLatE7: 26144e4, fromLonE7: 91686e4, toLatE7: 26652e4, toLonE7: 92392e4, baselineState: 0 },
+      { objectId: "AS-RTE-TEZ-DBR", name: "Tezpur\u2013Dibrugarh corridor (demo)", fromLatE7: 26652e4, fromLonE7: 92392e4, toLatE7: 27472e4, toLonE7: 94912e4, baselineState: 0 },
+      { objectId: "AS-RTE-GHY-SIL", name: "Guwahati\u2013Silchar corridor (demo)", fromLatE7: 26144e4, fromLonE7: 91686e4, toLatE7: 24733e4, toLonE7: 92878e4, baselineState: 0 },
+      { objectId: "AS-RTE-GHY-DHU", name: "Guwahati\u2013Dhubri corridor (demo)", fromLatE7: 26144e4, fromLonE7: 91686e4, toLatE7: 2602e5, toLonE7: 89974e4, baselineState: 0 }
+    ],
+    forms: [{ objectId: "AS-FORM-CHECKIN", title: "Are you safe?", fields: [{ key: "status", kind: "status", required: true, options: [0, 1, 2, 3, 4] }, { key: "peopleCount", kind: "count", required: false }, { key: "location", kind: "location", required: false }] }],
+    phrases: [
+      { phraseId: 1, text: { en: "Trapped, cannot move", as: "\u0986\u09F1\u09A6\u09CD\u09A7 \u09B9\u09C8 \u0986\u099B\u09CB\u0981, \u09B2\u09F0\u099A\u09F0 \u0995\u09F0\u09BF\u09AC \u09A8\u09CB\u09F1\u09BE\u09F0\u09CB\u0981", bn: "\u0986\u099F\u0995\u09C7 \u0986\u099B\u09BF, \u09A8\u09A1\u09BC\u09A4\u09C7 \u09AA\u09BE\u09B0\u099B\u09BF \u09A8\u09BE", hi: "\u092B\u0902\u0938\u0947 \u0939\u0941\u090F \u0939\u0948\u0902, \u0939\u093F\u0932 \u0928\u0939\u0940\u0902 \u0938\u0915\u0924\u0947" } },
+      { phraseId: 2, text: { en: "Need medical help", as: "\u099A\u09BF\u0995\u09BF\u09CE\u09B8\u09BE\u09F0 \u09B8\u09B9\u09BE\u09AF\u09BC \u09B2\u09BE\u0997\u09C7", bn: "\u099A\u09BF\u0995\u09BF\u09CE\u09B8\u09BE \u09B8\u09B9\u09BE\u09AF\u09BC\u09A4\u09BE \u09A6\u09B0\u0995\u09BE\u09B0", hi: "\u091A\u093F\u0915\u093F\u0924\u094D\u0938\u093E \u0938\u0939\u093E\u092F\u0924\u093E \u091A\u093E\u0939\u093F\u090F" } },
+      { phraseId: 3, text: { en: "Water rising", as: "\u09AA\u09BE\u09A8\u09C0 \u09AC\u09BE\u09A2\u09BC\u09BF \u0986\u099B\u09C7", bn: "\u09AA\u09BE\u09A8\u09BF \u09AC\u09BE\u09A1\u09BC\u099B\u09C7", hi: "\u092A\u093E\u0928\u0940 \u092C\u0922\u093C \u0930\u0939\u093E \u0939\u0948" } },
+      { phraseId: 4, text: { en: "Safe, need supplies", as: "\u09A8\u09BF\u09F0\u09BE\u09AA\u09A6, \u09B8\u09BE\u09AE\u0997\u09CD\u09F0\u09C0 \u09B2\u09BE\u0997\u09C7", bn: "\u09A8\u09BF\u09B0\u09BE\u09AA\u09A6, \u09B8\u09B0\u09AC\u09B0\u09BE\u09B9 \u09A6\u09B0\u0995\u09BE\u09B0", hi: "\u0938\u0941\u0930\u0915\u094D\u0937\u093F\u0924 \u0939\u0948\u0902, \u0938\u093E\u092E\u093E\u0928 \u091A\u093E\u0939\u093F\u090F" } }
+    ]
+  };
+
+  // packages/mapkit/dist/mumbai-pack.js
+  var MUMBAI_CONTENT_PACK = {
+    manifest: {
+      packId: DEPLOYMENT.contentPackId,
+      packVersion: DEPLOYMENT.contentPackVersion,
+      regionCode: DEPLOYMENT.regionCode,
+      regionName: DEPLOYMENT.regionName,
+      bounds: { minLatE7: 1888e5, minLonE7: 7277e5, maxLatE7: 193e6, maxLonE7: 7299e5 },
+      createdAtMs: Date.UTC(2026, 7, 26),
+      schemaVersion: 1,
+      baseMapArtifact: "openfreemap-liberty-mumbai-z5-z14",
+      languages: ["en", "hi", "mr"],
+      integrity: "mumbai-development-operational-registry-v1",
+      sizeBytes: 0,
+      readiness: "ready",
+      counts: { shelter: 5, medical: 5, "food-water": 3, "safe-zone": 3, "help-centre": 4, route: 4, region: 1, guide: 2, form: 1, phrase: 4 },
+      sourceNote: "Development registry with approximate Mumbai facility coordinates. Replace with BMC/NDMA authority-issued data before operational deployment."
+    },
+    objects: [
+      // --- Shelters (large public venues usable as relief camps) ---
+      { objectId: "MUM-SHL-MMRDA", type: "shelter", name: "MMRDA Grounds, BKC", latE7: 190658e3, lonE7: 728657e3, baselineState: 1 },
+      { objectId: "MUM-SHL-WANK", type: "shelter", name: "Wankhede Stadium, Marine Lines", latE7: 189398e3, lonE7: 728251e3, baselineState: 1 },
+      { objectId: "MUM-SHL-AZAD", type: "shelter", name: "Azad Maidan, Fort", latE7: 18937e4, lonE7: 728328e3, baselineState: 1 },
+      { objectId: "MUM-SHL-ANDHERI", type: "shelter", name: "Andheri Sports Complex", latE7: 191196e3, lonE7: 728458e3, baselineState: 1 },
+      { objectId: "MUM-SHL-DHARAVI", type: "shelter", name: "Dharavi Community Hall", latE7: 19039e4, lonE7: 728557e3, baselineState: 1 },
+      // --- Medical (major public hospitals) ---
+      { objectId: "MUM-MED-KEM", type: "medical", name: "KEM Hospital, Parel", latE7: 190013e3, lonE7: 728413e3, baselineState: 1 },
+      { objectId: "MUM-MED-NAIR", type: "medical", name: "Nair Hospital, Mumbai Central", latE7: 189649e3, lonE7: 728161e3, baselineState: 1 },
+      { objectId: "MUM-MED-SION", type: "medical", name: "Lokmanya Tilak Municipal Hospital, Sion", latE7: 190401e3, lonE7: 728614e3, baselineState: 1 },
+      { objectId: "MUM-MED-COOPER", type: "medical", name: "Cooper Hospital, Vile Parle", latE7: 191127e3, lonE7: 728367e3, baselineState: 1 },
+      { objectId: "MUM-MED-JJH", type: "medical", name: "JJ Hospital, Byculla", latE7: 189854e3, lonE7: 728381e3, baselineState: 1 },
+      // --- Food & Water ---
+      { objectId: "MUM-FWD-DADAR", type: "food-water", name: "Dadar Relief Distribution Point", latE7: 190182e3, lonE7: 728329e3, baselineState: 1 },
+      { objectId: "MUM-FWD-KURLA", type: "food-water", name: "Kurla Supply Distribution", latE7: 190658e3, lonE7: 728782e3, baselineState: 1 },
+      { objectId: "MUM-FWD-BORIVALI", type: "food-water", name: "Borivali Supply Point", latE7: 19229e4, lonE7: 728565e3, baselineState: 1 },
+      // --- Safe Zones (high ground / elevated areas) ---
+      { objectId: "MUM-SFZ-MALABAR", type: "safe-zone", name: "Malabar Hill (High Ground)", latE7: 18952e4, lonE7: 728078e3, baselineState: 1 },
+      { objectId: "MUM-SFZ-POWAI", type: "safe-zone", name: "Powai Elevated Zone", latE7: 191177e3, lonE7: 72906e4, baselineState: 1 },
+      { objectId: "MUM-SFZ-AAREY", type: "safe-zone", name: "Aarey Colony High Ground", latE7: 191548e3, lonE7: 728758e3, baselineState: 1 },
+      // --- Help Centres (BMC / Government offices) ---
+      { objectId: "MUM-HLP-BMC", type: "help-centre", name: "BMC Headquarters, CST Road", latE7: 189322e3, lonE7: 728354e3, baselineState: 1 },
+      { objectId: "MUM-HLP-WARD-K", type: "help-centre", name: "BMC Ward K-East Office, Andheri", latE7: 19112e4, lonE7: 72854e4, baselineState: 1 },
+      { objectId: "MUM-HLP-WARD-S", type: "help-centre", name: "BMC Ward S Office, Kurla", latE7: 19062e4, lonE7: 72881e4, baselineState: 1 },
+      { objectId: "MUM-HLP-COLABA", type: "help-centre", name: "Colaba Disaster Relief Desk", latE7: 189067e3, lonE7: 728147e3, baselineState: 1 },
+      // --- Region marker ---
+      { objectId: "MUM-REGION", type: "region", name: "Mumbai Metropolitan Region", latE7: 1909e5, lonE7: 7285e5 },
+      // --- Guides ---
+      { objectId: "MUM-GUIDE-FLOOD", type: "guide", name: "Mumbai Flood and Cyclone Safety Guide" },
+      { objectId: "MUM-GUIDE-BUILD", type: "guide", name: "Building Collapse Response Guide" },
+      // --- Form ---
+      { objectId: "MUM-FORM-CHECKIN", type: "form", name: "Household Safety Check-in" }
+    ],
+    routes: [
+      { objectId: "MUM-RTE-WE", name: "Western Express Highway Corridor", fromLatE7: 18898e4, fromLonE7: 728251e3, toLatE7: 19229e4, toLonE7: 728565e3, baselineState: 0 },
+      { objectId: "MUM-RTE-EE", name: "Eastern Freeway Corridor", fromLatE7: 18932e4, fromLonE7: 72837e4, toLatE7: 19082e4, toLonE7: 72882e4, baselineState: 0 },
+      { objectId: "MUM-RTE-LBS", name: "LBS Marg East Corridor", fromLatE7: 19007e4, fromLonE7: 72881e4, toLatE7: 1918e5, toLonE7: 72905e4, baselineState: 0 },
+      { objectId: "MUM-RTE-SL", name: "Sion\u2013Panvel Highway Corridor", fromLatE7: 19038e4, fromLonE7: 728617e3, toLatE7: 19005e4, toLonE7: 7295e5, baselineState: 0 }
+    ],
+    forms: [{ objectId: "MUM-FORM-CHECKIN", title: "Are you safe?", fields: [{ key: "status", kind: "status", required: true, options: [0, 1, 2, 3, 4] }, { key: "peopleCount", kind: "count", required: false }, { key: "location", kind: "location", required: false }] }],
+    phrases: [
+      { phraseId: 1, text: { en: "Trapped, cannot move", hi: "\u092B\u0902\u0938\u0947 \u0939\u0941\u090F \u0939\u0948\u0902, \u0939\u093F\u0932 \u0928\u0939\u0940\u0902 \u0938\u0915\u0924\u0947", mr: "\u0905\u0921\u0915\u0932\u094B \u0906\u0939\u094B\u0924, \u0939\u0932\u0924\u093E \u092F\u0947\u0924 \u0928\u093E\u0939\u0940" } },
+      { phraseId: 2, text: { en: "Need medical help", hi: "\u091A\u093F\u0915\u093F\u0924\u094D\u0938\u093E \u0938\u0939\u093E\u092F\u0924\u093E \u091A\u093E\u0939\u093F\u090F", mr: "\u0935\u0948\u0926\u094D\u092F\u0915\u0940\u092F \u092E\u0926\u0924 \u0939\u0935\u0940 \u0906\u0939\u0947" } },
+      { phraseId: 3, text: { en: "Water rising / flooding", hi: "\u092A\u093E\u0928\u0940 \u092C\u0922\u093C \u0930\u0939\u093E \u0939\u0948 / \u092C\u093E\u0922\u093C \u0906 \u0930\u0939\u0940 \u0939\u0948", mr: "\u092A\u093E\u0923\u0940 \u0935\u093E\u0922\u0924 \u0906\u0939\u0947 / \u092A\u0942\u0930 \u092F\u0947\u0924 \u0906\u0939\u0947" } },
+      { phraseId: 4, text: { en: "Safe, need supplies", hi: "\u0938\u0941\u0930\u0915\u094D\u0937\u093F\u0924 \u0939\u0948\u0902, \u0938\u093E\u092E\u093E\u0928 \u091A\u093E\u0939\u093F\u090F", mr: "\u0938\u0941\u0930\u0915\u094D\u0937\u093F\u0924 \u0906\u0939\u094B\u0924, \u0938\u093E\u0939\u093F\u0924\u094D\u092F \u0939\u0935\u0947 \u0906\u0939\u0947" } }
+    ]
+  };
+
   // packages/transport-core/dist/index.js
   var dist_exports9 = {};
   __export(dist_exports9, {
@@ -5063,7 +5391,6 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
   // packages/tier2/dist/index.js
   var dist_exports10 = {};
   __export(dist_exports10, {
-    GGWAVE_PROFILES: () => GGWAVE_PROFILES,
     ManifestHandleResolver: () => ManifestHandleResolver,
     TIER2_CRC_BYTES: () => TIER2_CRC_BYTES,
     TIER2_HEADER_BYTES: () => TIER2_HEADER_BYTES,
@@ -5071,6 +5398,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     TIER2_OVERHEAD_BYTES: () => TIER2_OVERHEAD_BYTES,
     TIER2_VERSION: () => TIER2_VERSION,
     Tier2Receiver: () => Tier2Receiver,
+    WAVEPX_PROFILES: () => WAVEPX_PROFILES,
     contentEdited: () => contentEdited,
     decodeTier2Frame: () => decodeTier2Frame,
     encodeTier2Frame: () => encodeTier2Frame,
@@ -5172,6 +5500,8 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     framesValid = 0;
     framesCorrupt = 0;
     framesDuplicate = 0;
+    activeCampaignHandle;
+    activeCampaignVersion;
     /** A packet handle is only unique inside one campaign version. */
     assemblies = /* @__PURE__ */ new Map();
     recovered = /* @__PURE__ */ new Set();
@@ -5216,6 +5546,8 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         return { reason: Tier2Reason.FRAME_CORRUPT };
       }
       const frame = decoded.frame;
+      this.activeCampaignHandle = frame.campaignHandle;
+      this.activeCampaignVersion = frame.campaignVersion;
       const key = `${frame.campaignHandle}:${frame.campaignVersion}:${frame.packetHandle}:${frame.fragmentIndex}`;
       if (this.seenFrameKeys.has(key)) {
         this.framesDuplicate += 1;
@@ -5299,6 +5631,8 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         state: this.state,
         source: this.source,
         ...this.resolver ? { campaignId: this.resolver.campaignId, campaignVersion: this.resolver.campaignVersion } : {},
+        ...this.activeCampaignHandle !== void 0 ? { campaignHandle: this.activeCampaignHandle } : {},
+        ...!this.resolver && this.activeCampaignVersion !== void 0 ? { campaignVersion: this.activeCampaignVersion } : {},
         framesDetected: this.framesDetected,
         framesValid: this.framesValid,
         framesCorrupt: this.framesCorrupt,
@@ -5319,6 +5653,8 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       this.framesValid = 0;
       this.framesCorrupt = 0;
       this.framesDuplicate = 0;
+      this.activeCampaignHandle = void 0;
+      this.activeCampaignVersion = void 0;
       this.assemblies.clear();
       this.recovered.clear();
       this.seenFrameKeys.clear();
@@ -5329,7 +5665,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
   };
 
   // packages/tier2/dist/campaign-builder.js
-  var GGWAVE_PROFILES = {
+  var WAVEPX_PROFILES = {
     "audible-fast": { bytesPerSecond: 16, label: "Audible fast" },
     "audible-normal": { bytesPerSecond: 8, label: "Audible normal" },
     "ultrasound-normal": { bytesPerSecond: 8, label: "Ultrasound normal" }
@@ -5345,7 +5681,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     if (input.packets.length > TIER2.MAX_CAMPAIGN_PACKETS) {
       throw new RangeError(`campaign has ${input.packets.length} packets, over ${TIER2.MAX_CAMPAIGN_PACKETS}`);
     }
-    const bytesPerSecond = GGWAVE_PROFILES[input.profile].bytesPerSecond;
+    const bytesPerSecond = WAVEPX_PROFILES[input.profile].bytesPerSecond;
     const handleTable = /* @__PURE__ */ new Map();
     const items = [];
     input.packets.forEach((packet, index) => {
@@ -5497,8 +5833,8 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         clearTimeout(timeout);
       }
     }
-    async register(nodeToken, regionCode) {
-      const response = await this.post("/gateway/register", { nodeToken, regionCode });
+    async register(nodeToken, regionCode, telemetry) {
+      const response = await this.post("/gateway/register", { nodeToken, regionCode, ...telemetry ? { telemetry } : {} });
       return response;
     }
     async upload(request) {
@@ -5794,9 +6130,39 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     previousHopByPacket = /* @__PURE__ */ new Map();
     now;
     batteryBand = 3;
+    batteryBandMeasured = false;
     storagePressure = "ok";
     coarseLocation;
     queueEpoch = 0;
+    /**
+     * Most urgent priority currently waiting to be relayed, advertised so a peer
+     * can decide whether a session is worth opening (02-... "Highest waiting
+     * priority"). LOWER is more urgent, so an empty queue is the LOWEST class --
+     * this used to be hardcoded to 0, which made every node permanently claim
+     * life-critical traffic.
+     *
+     * Maintained as a running minimum on insert and recomputed exactly in
+     * maintain(), because a minimum cannot rise again on its own when the packet
+     * that set it expires. Between those points the value can only be too
+     * urgent, never not urgent enough, which costs an extra session rather than
+     * a missed one.
+     */
+    waitingPriority = Priority.FILE_FRAGMENT;
+    /**
+     * Order-independent 16-bit fingerprint of the relayable set (02-... "Compact
+     * inventory hint": a low-cost probability that useful packets differ).
+     *
+     * This is NOT queueEpoch. The epoch says "my queue changed since you last
+     * saw me" and is self-referential; two peers cannot compare epochs to learn
+     * whether they hold the same packets. This digest they can compare directly.
+     *
+     * XOR-folded so insertion order does not matter, and recomputed in maintain()
+     * because eviction happens inside the repository and cannot be XORed back
+     * out. It is therefore a HINT: a mismatch is reliable, a match is probable.
+     * Nothing gates a session on it today; anything that later skips work on a
+     * match must account for that.
+     */
+    inventoryDigest = 0;
     gatewayProven = false;
     gatewayProvenAtMs;
     constructor(options) {
@@ -5821,8 +6187,36 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     get currentQueueEpoch() {
       return this.queueEpoch;
     }
+    /** Most urgent waiting priority; Priority.FILE_FRAGMENT (7) when nothing waits. */
+    get currentHighestWaitingPriority() {
+      return this.waitingPriority;
+    }
+    /** 16-bit fingerprint of the relayable set. Advisory: see inventoryDigest. */
+    get currentInventoryHint() {
+      return this.inventoryDigest;
+    }
+    /** 0..3, announced in HELLO_CAPABILITY so a peer can score this node. */
+    get batteryBandValue() {
+      return this.batteryBand;
+    }
+    get hasMeasuredBatteryBand() {
+      return this.batteryBandMeasured;
+    }
+    /** 0..3 derived from storage pressure, for the same reason. */
+    get storageBandValue() {
+      if (this.storagePressure === "critical")
+        return 0;
+      if (this.storagePressure === "high")
+        return 1;
+      return 3;
+    }
+    /** Alias used by the hello record; see currentHighestWaitingPriority. */
+    get highestWaitingPriority() {
+      return this.waitingPriority;
+    }
     setBatteryBand(band) {
       this.batteryBand = band;
+      this.batteryBandMeasured = true;
     }
     setStoragePressure(pressure) {
       this.storagePressure = pressure;
@@ -5855,6 +6249,11 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
      * Adding a transport must never add a second version of this method.
      */
     async ingest(bytes, transport, meta = {}) {
+      const result = await this.ingestInternal(bytes, transport, meta);
+      this.options.onIngested?.(result, transport);
+      return result;
+    }
+    async ingestInternal(bytes, transport, meta) {
       const atMs = meta.atMs ?? this.now();
       const nowS = toEpochS(atMs);
       const peek = peekPacketId(bytes);
@@ -5937,6 +6336,10 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         storeOutcome = await this.packets.insert(stored, observation, this.newCustody(packet, policy, atMs));
         if (storeOutcome === "inserted") {
           this.queueEpoch = this.queueEpoch + 1 & 65535;
+          if (policy.relay !== "never") {
+            this.waitingPriority = Math.min(this.waitingPriority, packet.header.priority);
+            this.inventoryDigest ^= fold16(packetId);
+          }
         }
         if (storeOutcome === "conflict") {
           this.emit({
@@ -6029,7 +6432,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       return result;
     }
     /** Builds the relay plan for one peer session. */
-    async planSessionTransfer(peerToken, peerInventory, nowMs) {
+    async planSessionTransfer(peerToken, peerInventory, nowMs, options = {}) {
       const peer = await this.peers.get(peerToken) ?? {
         peerToken,
         lastSeenAtMs: nowMs,
@@ -6049,6 +6452,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       const ctx = {
         peer,
         peerInventory,
+        ...options.peerInventoryTruncated !== void 0 ? { peerInventoryTruncated: options.peerInventoryTruncated } : {},
         nowMs,
         localBatteryBand: this.batteryBand,
         previousHopByPacket: this.previousHopByPacket
@@ -6076,13 +6480,36 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       const custodies = await this.packets.listRelayable(limit);
       return custodies.map((c) => c.packetId);
     }
-    /** Housekeeping: expiry, peer eviction, incident expiry. */
+    /** Housekeeping: expiry, peer eviction, incident expiry, queue summary. */
     async maintain(nowMs) {
       const nowS = toEpochS(nowMs);
       const evicted = await this.packets.evictExpired(nowS);
       const peersEvicted = await this.peers.evictStale(nowMs);
       const incidentsExpired = this.incidents.expireOlderThan(nowS, CLASS_BUDGETS.HIGH.ttlS).length;
+      await this.recomputeQueueSummary();
       return { evicted, peersEvicted, incidentsExpired };
+    }
+    /**
+     * Rebuilds the advertised queue summary exactly, from the relayable set.
+     *
+     * The incremental updates on insert are one-directional -- a running minimum
+     * cannot rise, and an XOR cannot be undone for a packet the repository
+     * evicted without telling us which. This is the correction point, and it
+     * runs on the housekeeping pass that already walks storage.
+     */
+    async recomputeQueueSummary() {
+      const custodies = await this.packets.listRelayable(STORAGE.MAX_STORED_PACKETS);
+      let priority = Priority.FILE_FRAGMENT;
+      let digest = 0;
+      for (const custody of custodies) {
+        const stored = await this.packets.get(custody.packetId);
+        if (!stored)
+          continue;
+        priority = Math.min(priority, stored.packet.header.priority);
+        digest ^= fold16(custody.packetId);
+      }
+      this.waitingPriority = priority;
+      this.inventoryDigest = digest;
     }
     /**
      * Rebuilds the map projection from every packet already held in storage,
@@ -6098,7 +6525,15 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     async rebuildMapFromStoredPackets(nowMs) {
       const nowS = toEpochS(nowMs);
       const stored = await this.packets.listAll();
+      let maxSourceSequence = 0;
       for (const item of stored) {
+        if (item.packet.header.sourceId === this.options.localSourceId) {
+          maxSourceSequence = Math.max(maxSourceSequence, item.packet.sourceSequence ?? 0);
+          if (item.packet.streamId && (item.packet.header.type === MessageType.SOS_CREATE || item.packet.header.type === MessageType.SOS_UPDATE || item.packet.header.type === MessageType.SOS_CANCEL)) {
+            this.claimIncident(item.packet.streamId);
+          }
+        }
+        this.incidents.apply(item.packet, { localSourceId: this.options.localSourceId });
         const observations = await this.packets.listObservations(item.packet.header.packetId);
         const transport = observations[0]?.transport ?? "local";
         for (const operation of toMapOperations(item.packet, transport, nowS)) {
@@ -6107,6 +6542,11 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       }
       const visible = this.projection.visible(nowS);
       await this.mapObjects.replaceAll(visible.map(toMapObjectRecord));
+      const active = this.incidents.list().filter((incident) => incident.ownedLocally && !["resolved", "cancelled", "expired"].includes(incident.state)).sort((left, right) => right.updatedAtS - left.updatedAtS)[0];
+      return {
+        maxSourceSequence,
+        ...active ? { activeIncidentId: active.incidentId } : {}
+      };
     }
     /** Write-through for one changed object, called from ingest()'s apply loop. */
     async syncPersistedMapObject(objectId) {
@@ -6162,6 +6602,14 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       out += bytes[i].toString(16).padStart(2, "0");
     return out;
   }
+  function fold16(packetId) {
+    let hash = 2166136261;
+    for (let i = 0; i < packetId.length; i += 1) {
+      hash ^= packetId.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 16 ^ hash) & 65535;
+  }
   function toMapObjectRecord(object) {
     return {
       objectId: object.objectId,
@@ -6179,9 +6627,29 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
   var RelayLoop = class {
     options;
     sessions = /* @__PURE__ */ new Map();
+    /**
+     * What each peer announced holding, as 8-byte ID PREFIX KEYS (see
+     * inventory-ids.ts). Never full packet IDs -- membership is tested against
+     * `packetIdPrefixKey(...)` and a mismatch here fails silently rather than
+     * loudly, re-sending every packet every session.
+     */
     peerInventories = /* @__PURE__ */ new Map();
+    /** Peers whose last announcement did not fit one record. */
+    peerInventoryTruncated = /* @__PURE__ */ new Set();
+    /**
+     * Capability learned at the hello phase, per peer.
+     *
+     * `recordBytes` is the smaller of the two ends' usable record size, so a
+     * record we build always fits what the peer can receive. Today both ends
+     * report LINK.MAX_RECORD_BYTES and the negotiation lands on the same 180-byte
+     * payload it always used -- the value of doing it now is that the phase is
+     * real, so plumbing the natively negotiated ATT MTU through later changes one
+     * number rather than adding a protocol step.
+     */
+    peerCapabilities = /* @__PURE__ */ new Map();
     consecutiveFailures = /* @__PURE__ */ new Map();
-    /** One inventory announcement and one filtered push per session. */
+    /** One hello, one inventory announcement, and one filtered push per session. */
+    helloSent = /* @__PURE__ */ new Set();
     announced = /* @__PURE__ */ new Set();
     pushed = /* @__PURE__ */ new Set();
     /** REL-007: earliest next connection attempt per peer, from backoffMs(). */
@@ -6192,6 +6660,23 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
      * since, there is nothing to exchange and the whole session is skipped.
      */
     lastReconciled = /* @__PURE__ */ new Map();
+    /**
+     * Peers with an openSession() still in flight.
+     *
+     * `sessions` cannot serve this: the entry is only added AFTER openSession
+     * RESOLVES, and that takes until the GATT handshake completes -- up to the
+     * 15s setup timeout. Advertisements arrive every 1-8s, so without this set
+     * every advertisement during that window started ANOTHER connectGatt to the
+     * same peer.
+     *
+     * That is fatal rather than merely wasteful: ATT MTU is negotiated per ACL
+     * LINK, not per GATT client. The first interface negotiates it, and every
+     * later one's configureMTU() is swallowed with no onMtuChanged callback, so
+     * the handshake stalls and every stacked attempt times out. Observed on a
+     * Samsung M53 as three interfaces (134/135/136) holding one link while
+     * `configureMTU() mtu: 247` never returned.
+     */
+    connecting = /* @__PURE__ */ new Set();
     unsubscribe;
     running = false;
     constructor(options) {
@@ -6199,6 +6684,10 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     }
     async start() {
       const { adapter, engine } = this.options;
+      if (this.running) {
+        await this.refreshAdvertisement();
+        return;
+      }
       this.unsubscribe = adapter.addEventListener((event) => {
         void this.handle(event);
       });
@@ -6214,6 +6703,11 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     async stop() {
       this.running = false;
       this.unsubscribe?.();
+      this.unsubscribe = void 0;
+      this.connecting.clear();
+      this.sessions.clear();
+      this.helloSent.clear();
+      this.peerCapabilities.clear();
       await this.options.adapter.stopRelay();
       this.options.engine.events.emit({
         category: EventCategory.RELAY_LIFECYCLE,
@@ -6236,8 +6730,12 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       return buildDiscoverySummary({
         nodeToken: engine.nodeToken,
         queueEpoch: engine.currentQueueEpoch,
-        highestWaitingPriority: 0,
-        inventoryHint: engine.currentQueueEpoch,
+        // Both used to be wrong: the priority was hardcoded to 0 (EMERGENCY, so
+        // every node always claimed life-critical traffic) and the hint was a
+        // copy of queueEpoch, carrying no information the field beside it did
+        // not already have.
+        highestWaitingPriority: engine.currentHighestWaitingPriority,
+        inventoryHint: engine.currentInventoryHint,
         gatewayProven: this.options.gatewayProven?.() ?? false,
         gatewayFreshnessClass: this.options.gatewayProven?.() ? 0 : 2,
         acceptingConnections: this.sessions.size < 2,
@@ -6250,6 +6748,13 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         case "peer-observed": {
           const known = await engine.peers.get(event.nodeToken);
           await engine.peers.observe({
+            // Spread FIRST so this advertisement updates what it observed and
+            // nothing else. Listing fields individually here is what erased the
+            // reliability counters before; the capability fields learned at the
+            // hello phase are on the same record and an advertisement carries
+            // none of them, so rebuilding the object wiped those too -- one
+            // advertisement (every 1-8s) undid every hello.
+            ...known,
             peerToken: event.nodeToken,
             lastSeenAtMs: event.observedAtMs,
             ...event.rssi !== void 0 ? { rssi: event.rssi } : {},
@@ -6268,7 +6773,13 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
           const retryAt = this.nextAttemptAtMs.get(event.nodeToken) ?? 0;
           const backoffElapsed = event.observedAtMs >= retryAt;
           const reconciled = this.lastReconciled.get(event.nodeToken);
-          const nothingChanged = reconciled !== void 0 && reconciled.theirs === event.summary.queueEpoch && reconciled.ours === engine.currentQueueEpoch;
+          const nothingChanged = reconciled !== void 0 && reconciled.theirs === event.summary.queueEpoch && reconciled.ours === engine.currentQueueEpoch && // A truncated peer never finished telling us what it holds, so
+          // "neither epoch moved" does NOT mean there is nothing to exchange --
+          // it means the rest of its queue is static and was never named. This
+          // pair of conditions used to compound into a permanent blind spot:
+          // the inventory cut at four entries and the skip then guaranteed the
+          // fifth was never mentioned again.
+          !this.peerInventoryTruncated.has(event.nodeToken);
           if (nothingChanged) {
             engine.events.emit({
               category: EventCategory.INVENTORY,
@@ -6282,13 +6793,24 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
             break;
           }
           if (this.running && backoffElapsed && shouldInitiate(engine.nodeToken, event.nodeToken)) {
-            if (!this.hasSessionWith(event.nodeToken) && event.summary.acceptingConnections) {
+            if (!this.hasSessionWith(event.nodeToken) && !this.connecting.has(event.nodeToken) && event.summary.acceptingConnections) {
+              this.connecting.add(event.nodeToken);
               try {
                 const sessionId = await adapter.openSession(event.nodeToken);
                 this.sessions.set(sessionId, new SessionStateMachine(sessionId, event.nodeToken, true, now()));
                 await this.runSession(sessionId, event.nodeToken);
-              } catch {
+              } catch (error) {
+                engine.events.emit({
+                  category: EventCategory.SESSION,
+                  name: "open-failed",
+                  severity: "warn",
+                  atMs: now(),
+                  peerToken: event.nodeToken,
+                  reason: error instanceof Error ? error.message : String(error)
+                });
                 await this.recordPeerOutcome(event.nodeToken, false, now());
+              } finally {
+                this.connecting.delete(event.nodeToken);
               }
             }
           }
@@ -6306,6 +6828,10 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         }
         case "record-received": {
           const peek = decodePacket(event.bytes);
+          if (peek.ok && peek.packet.header.type === MessageType.HELLO_CAPABILITY) {
+            await this.absorbHello(event.sessionId, event.peerToken, peek.packet, event.atMs);
+            break;
+          }
           if (peek.ok && peek.packet.header.type === MessageType.INVENTORY) {
             await this.absorbInventory(event.sessionId, event.peerToken, peek.packet, event.atMs);
             break;
@@ -6324,7 +6850,17 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
               }, result.packetId, decoded.packet.header.digestPrefix, engine.nodeToken, 0);
               try {
                 await adapter.sendRecord(event.sessionId, receipt);
-              } catch {
+              } catch (error) {
+                engine.events.emit({
+                  category: EventCategory.TRANSFER,
+                  name: "receipt-send-failed",
+                  severity: "warn",
+                  atMs: event.atMs,
+                  sessionId: event.sessionId,
+                  peerToken: event.peerToken,
+                  packetId: result.packetId,
+                  reason: error instanceof Error ? error.message : String(error)
+                });
               }
             }
           }
@@ -6334,6 +6870,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         case "session-closed": {
           this.sessions.delete(event.sessionId);
           this.peerInventories.delete(event.peerToken);
+          this.helloSent.delete(event.sessionId);
           this.announced.delete(event.sessionId);
           this.pushed.delete(event.sessionId);
           const succeeded = event.reason === "complete" || event.reason === "peer-closed";
@@ -6372,23 +6909,137 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
           break;
       }
     }
-    /** Hello -> inventory -> request -> transfer -> receipt -> close. */
     /**
-     * Opens the exchange. The initiator announces its inventory and stops there.
+     * Opens the exchange: hello, then inventory, then stop.
      *
      * It deliberately does NOT push or close here: it has not yet seen what the
      * peer holds. Both the push and the close happen in absorbInventory() once
      * the peer answers, so every transfer is filtered (REL-003/REL-004).
      */
-    async runSession(sessionId, _peerToken) {
+    async runSession(sessionId, peerToken) {
       const machine = this.sessions.get(sessionId);
       if (!machine)
         return;
       const atMs = this.options.now();
       machine.advance(atMs);
+      await this.announceHello(sessionId, peerToken);
       machine.advance(atMs);
-      await this.announceInventory(sessionId);
+      await this.announceInventory(sessionId, peerToken);
       machine.advance(atMs);
+    }
+    /** Build context for the session-control records this node emits. */
+    buildContext() {
+      const { engine, now } = this.options;
+      return {
+        sourceId: engine.localSourceId,
+        sourceClass: engine.profile.role === "responder" ? SourceClass.RESPONDER_PROVISIONED : SourceClass.GENERAL_PUBLIC,
+        nowS: toEpochS(now())
+      };
+    }
+    /**
+     * Announces this node's capability, once per session.
+     *
+     * Carries the four things the 12-byte advertisement has no room for:
+     * the protocol range this build accepts, the usable record size, and the
+     * battery and storage bands. The bands are what let the PEER's forwarding
+     * score refuse to push non-critical traffic into a node that is nearly flat
+     * -- before this record existed that term could only read the sender's own
+     * battery, so it never described the node it was scoring.
+     */
+    async announceHello(sessionId, peerToken) {
+      if (this.helloSent.has(sessionId))
+        return;
+      this.helloSent.add(sessionId);
+      const { engine, adapter, now } = this.options;
+      const record = buildHello(this.buildContext(), {
+        nodeToken: engine.nodeToken,
+        protocolMin: PROTOCOL_VERSION,
+        protocolMax: PROTOCOL_VERSION,
+        batteryBand: engine.batteryBandValue,
+        storageBand: engine.storageBandValue,
+        maxRecordBytes: LINK.MAX_RECORD_BYTES,
+        maxFragmentBytes: LINK.MAX_PAYLOAD_BYTES,
+        queueEpoch: engine.currentQueueEpoch,
+        highestWaitingPriority: engine.highestWaitingPriority
+      });
+      engine.events.emit({
+        category: EventCategory.SESSION,
+        name: "hello-announced",
+        severity: "debug",
+        atMs: now(),
+        sessionId,
+        peerToken,
+        bytes: record.totalBytes,
+        metrics: { maxRecordBytes: LINK.MAX_RECORD_BYTES, batteryBand: engine.batteryBandValue }
+      });
+      await adapter.sendRecord(sessionId, record);
+    }
+    /**
+     * Records the peer's capability and runs the protocol version check.
+     *
+     * This is the call site SessionStateMachine.negotiate() was written for and
+     * never had, which is why an incompatible peer used to be discovered one
+     * layer down as a run of validator rejections instead of a clean close.
+     */
+    async absorbHello(sessionId, peerToken, packet, atMs) {
+      const { engine, adapter } = this.options;
+      const payload = packet.payload;
+      const machine = this.sessions.get(sessionId);
+      const protocolMin = Number(payload["protocolMin"] ?? PROTOCOL_VERSION);
+      const protocolMax = Number(payload["protocolMax"] ?? PROTOCOL_VERSION);
+      if (machine && !machine.negotiate(protocolMin, protocolMax, PROTOCOL_VERSION)) {
+        engine.events.emit({
+          category: EventCategory.SESSION,
+          name: "incompatible",
+          severity: "warn",
+          atMs,
+          sessionId,
+          peerToken,
+          reason: `peer accepts ${protocolMin}..${protocolMax}, this build speaks ${PROTOCOL_VERSION}`
+        });
+        await adapter.closeSession(sessionId).catch(() => void 0);
+        return;
+      }
+      const peerRecordBytes = Number(payload["maxRecordBytes"] ?? LINK.MAX_RECORD_BYTES);
+      const batteryBand = Number(payload["batteryBand"] ?? 3);
+      const storageBand = Number(payload["storageBand"] ?? 3);
+      const recordBytes = Math.max(64, Math.min(LINK.MAX_RECORD_BYTES, Number.isFinite(peerRecordBytes) ? peerRecordBytes : LINK.MAX_RECORD_BYTES));
+      this.peerCapabilities.set(peerToken, { recordBytes, batteryBand });
+      const known = await engine.peers.get(peerToken);
+      if (known) {
+        await engine.peers.observe({
+          ...known,
+          lastSeenAtMs: Math.max(known.lastSeenAtMs, atMs),
+          batteryBand,
+          storageBand,
+          maxRecordBytes: recordBytes,
+          capabilitiesAtMs: atMs
+        });
+      }
+      engine.events.emit({
+        category: EventCategory.SESSION,
+        name: "hello-received",
+        severity: "debug",
+        atMs,
+        sessionId,
+        peerToken,
+        metrics: { recordBytes, batteryBand, storageBand }
+      });
+      if (!this.helloSent.has(sessionId)) {
+        try {
+          await this.announceHello(sessionId, peerToken);
+        } catch (error) {
+          engine.events.emit({
+            category: EventCategory.SESSION,
+            name: "hello-failed",
+            severity: "error",
+            atMs,
+            sessionId,
+            peerToken,
+            reason: String(error)
+          });
+        }
+      }
     }
     /**
      * Sends the packets this node holds that the peer is missing.
@@ -6403,7 +7054,9 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       if (!machine)
         return;
       const peerInventory = this.peerInventories.get(peerToken) ?? /* @__PURE__ */ new Set();
-      const plan = await engine.planSessionTransfer(peerToken, peerInventory, now());
+      const plan = await engine.planSessionTransfer(peerToken, peerInventory, now(), {
+        peerInventoryTruncated: this.peerInventoryTruncated.has(peerToken)
+      });
       engine.events.emit({
         category: EventCategory.INVENTORY,
         name: "planned",
@@ -6424,9 +7077,20 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
           continue;
         if (!machine.canSend(stored.encoded.totalBytes))
           break;
+        const relayed = { ...stored.encoded, bytes: incrementHopInPlace(stored.encoded.bytes) };
         try {
-          await adapter.sendRecord(sessionId, stored.encoded);
-        } catch {
+          await adapter.sendRecord(sessionId, relayed);
+        } catch (error) {
+          engine.events.emit({
+            category: EventCategory.TRANSFER,
+            name: "record-send-failed",
+            severity: "warn",
+            atMs: now(),
+            sessionId,
+            peerToken,
+            packetId: offer.candidate.packetId,
+            reason: error instanceof Error ? error.message : String(error)
+          });
           break;
         }
         machine.recordSent(stored.encoded.totalBytes, now());
@@ -6444,15 +7108,25 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
       const { engine, adapter } = this.options;
       const payload = packet.payload;
       const held = /* @__PURE__ */ new Set();
+      const blob = payload["idPrefixes"];
+      if (blob instanceof Uint8Array) {
+        for (const key of unpackInventoryIds(blob))
+          held.add(key);
+      }
       for (const id of payload["criticalIds"] ?? [])
-        held.add(id);
+        held.add(packetIdPrefixKey(id));
       for (const id of payload["terminalIds"] ?? [])
-        held.add(id);
+        held.add(packetIdPrefixKey(id));
       for (const entry of payload["entries"] ?? []) {
         if (entry?.packetId)
-          held.add(entry.packetId);
+          held.add(packetIdPrefixKey(entry.packetId));
       }
       this.peerInventories.set(peerToken, held);
+      const truncated = payload["truncated"] === true;
+      if (truncated)
+        this.peerInventoryTruncated.add(peerToken);
+      else
+        this.peerInventoryTruncated.delete(peerToken);
       engine.events.emit({
         category: EventCategory.INVENTORY,
         name: "received",
@@ -6460,11 +7134,11 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         atMs,
         sessionId,
         peerToken,
-        metrics: { peerHolds: held.size }
+        metrics: { peerHolds: held.size, truncated: truncated ? 1 : 0 }
       });
       if (!this.announced.has(sessionId)) {
         try {
-          await this.announceInventory(sessionId);
+          await this.announceInventory(sessionId, peerToken);
         } catch (error) {
           engine.events.emit({
             category: EventCategory.INVENTORY,
@@ -6496,45 +7170,47 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     /**
      * Sends this node's inventory once per session.
      *
-     * The list is TRUNCATED TO FIT the session-control payload budget. A packet
-     * ID is 32 hex characters, so only a handful fit in 180 bytes -- and an
-     * inventory that overflows does not merely lose entries, it throws and takes
-     * the whole exchange down with it. `truncated` tells the peer the list is
-     * partial so it does not conclude we hold nothing else.
+     * The list is TRUNCATED TO FIT, and an inventory that overflows does not
+     * merely lose entries -- it throws and takes the whole exchange down with it
+     * (HD-012), so the list is grown by MEASURING rather than by guessing a count.
+     *
+     * What changed: entries now travel as one blob of 8-byte ID prefixes rather
+     * than 32-CHARACTER hex strings, which is the same information at 8 bytes
+     * instead of 34 and raises the capacity of one record from 4 IDs to ~19.
+     * `available` arrives priority-ordered, so the entries that survive
+     * truncation are the urgent ones -- previously the cut kept whichever four
+     * happened to be oldest, which on the device meant a fresh SOS could be left
+     * out of the announcement by four stale hazard records.
      */
-    async announceInventory(sessionId) {
+    async announceInventory(sessionId, peerToken) {
       if (this.announced.has(sessionId))
         return;
       this.announced.add(sessionId);
       const { engine, adapter, now } = this.options;
-      const buildCtx = {
-        sourceId: engine.localSourceId,
-        sourceClass: engine.profile.role === "responder" ? SourceClass.RESPONDER_PROVISIONED : SourceClass.GENERAL_PUBLIC,
-        nowS: toEpochS(now())
-      };
+      const buildCtx = this.buildContext();
+      const recordBudget = this.peerCapabilities.get(peerToken)?.recordBytes ?? LINK.MAX_RECORD_BYTES;
       const available = await engine.inventoryIds();
       const carried = [];
-      for (const id of available.slice(0, SESSION.MAX_CRITICAL_EXPLICIT_IDS)) {
+      for (const id of available.slice(0, SESSION.MAX_INVENTORY_ENTRIES)) {
         const attempt = [...carried, id];
         try {
-          buildInventory(buildCtx, {
-            criticalIds: attempt,
-            entries: [],
-            terminalIds: [],
+          const probe = buildInventory(buildCtx, {
+            idPrefixes: packInventoryIds(attempt),
             queueEpoch: engine.currentQueueEpoch,
             truncated: true
           });
+          if (probe.totalBytes > recordBudget)
+            break;
         } catch {
           break;
         }
         carried.push(id);
       }
+      const truncated = carried.length < available.length;
       const record = buildInventory(buildCtx, {
-        criticalIds: carried,
-        entries: [],
-        terminalIds: [],
+        idPrefixes: packInventoryIds(carried),
         queueEpoch: engine.currentQueueEpoch,
-        truncated: carried.length < available.length
+        truncated
       });
       engine.events.emit({
         category: EventCategory.INVENTORY,
@@ -6542,8 +7218,9 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         severity: "debug",
         atMs: now(),
         sessionId,
+        peerToken,
         bytes: record.totalBytes,
-        metrics: { carried: carried.length, held: available.length }
+        metrics: { carried: carried.length, held: available.length, truncated: truncated ? 1 : 0 }
       });
       await adapter.sendRecord(sessionId, record);
     }
@@ -6636,10 +7313,16 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         };
       }
       this.consecutiveFailures = 0;
-      if (!this.gatewayToken) {
-        const registration = await client.register(engine.nodeToken, this.options.regionCode);
-        this.gatewayToken = registration.gatewayToken;
-      }
+      const [queueDepth, storedPackets] = await Promise.all([
+        engine.packets.listRelayable(64).then((items) => items.length),
+        engine.packets.count()
+      ]);
+      const registration = await client.register(engine.nodeToken, this.options.regionCode, {
+        ...engine.hasMeasuredBatteryBand ? { batteryBand: engine.batteryBandValue } : {},
+        queueDepth,
+        storedPackets
+      });
+      this.gatewayToken = registration.gatewayToken;
       const upload = await this.uploadBatch(atMs);
       const download = await this.downloadBatch(atMs);
       return {
@@ -6855,7 +7538,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         "latest incident update and timeline",
         "Send My Location button (deliberate publish of responder status/location)",
         "mark arrived",
-        "resolve with a reason, or escalate/reopen where the demo workflow allows",
+        "resolve with a reason, or escalate/reopen where the operations workflow allows",
         "every transition produces a compact state packet"
       ],
       status: "complete"
@@ -6928,7 +7611,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         "update district/region setting",
         "trigger download of new offline map/content pack for selected region"
       ],
-      status: "partial"
+      status: "complete"
     }
   ];
   var REQUIRED_SCREEN_COUNT = 12;
@@ -6967,6 +7650,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
         ...config.files ? { files: config.files } : {},
         ...config.mapObjects ? { mapObjects: config.mapObjects } : {},
         ...config.events ? { events: config.events } : {},
+        ...config.onIngested ? { onIngested: config.onIngested } : {},
         projection: new MapProjection(resolver)
       });
       return new _AppRuntime(config, engine, adapter, resolver);
@@ -6974,25 +7658,8 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     get sourceClass() {
       return this.config.profile.role === "responder" ? SourceClass.RESPONDER_PROVISIONED : SourceClass.GENERAL_PUBLIC;
     }
-    /**
-     * REL-001: relay mode is explicit, visible, and stoppable.
-     *
-     * Permissions are requested HERE, not left to whichever screen happens to
-     * run first. Relay starts an Android foreground service of type
-     * `connectedDevice`, and since Android 14 that service is killed with a
-     * SecurityException unless a Bluetooth permission is ALREADY granted. The
-     * app previously only asked on the Readiness screen, so pressing SOS from
-     * Home on a fresh install crashed the process instantly with nothing shown
-     * to the user.
-     */
+    /** REL-001: relay mode is explicit, visible, and stoppable. */
     async startRelay() {
-      const permissions = await this.adapter.requestPermissions();
-      const canRunForegroundService = permissions.bluetoothAdvertise === "granted" || permissions.bluetoothConnect === "granted" || permissions.bluetoothScan === "granted";
-      if (!canRunForegroundService) {
-        throw new Error(
-          "Bluetooth permission is required to start relay. Grant nearby-devices access and try again."
-        );
-      }
       await this.relay.start();
     }
     async stopRelay() {
@@ -7000,6 +7667,9 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
     }
     attachGateway(sync) {
       this.gatewaySync = sync;
+    }
+    get gatewayConfigured() {
+      return this.gatewaySync !== void 0;
     }
     /** GTW-001: nothing else in the app may declare a gateway. */
     async probeGateway() {
@@ -7062,7 +7732,7 @@ main{display:grid;grid-template-columns:224px minmax(0,1fr) 404px;min-height:0}
  * gates, the policy engine makes the six decisions, the routing scheduler
  * scores forwarding, RadioMedium + SimulatedTransportAdapter + RelayLoop run
  * the eight session phases, GatewaySynchronizer runs the internet path, and
- * Tier2Receiver reassembles the ggwave frames.
+ * Tier2Receiver reassembles the WavePX frames.
  *
  * Nothing here reimplements any of that. Where this file makes something up —
  * pixel positions, the metres-per-pixel scale, the flight animation — it says so.
@@ -7075,8 +7745,7 @@ var C = D.contracts, CODEC = D.codec, VALIDATOR = D.validator, POLICY = D.policy
     ROUTING = D.routing, TIER2 = D.tier2, TRANSPORT = D.transportCore, RUNTIME = D.nodeRuntime,
     GATEWAY_CLIENT = D.gatewayClient, MOBILE = D.mobile;
 
-/* The Expo app's own screen list and readiness copy, imported not paraphrased. */
-var SCREENS = MOBILE.screens.SCREENS;
+/* The app's own readiness copy, imported not paraphrased. */
 var describeCapabilities = MOBILE.runtime.describeCapabilities;
 var DELIVERY_STATE_COPY = C.DELIVERY_STATE_COPY;
 
@@ -7113,6 +7782,14 @@ var REGIONS = [
   { id: "online",  label: "Region B — internet reachable", sub: "one working uplink", x: 536, y: 44, w: 442, h: 512, internet: true }
 ];
 
+/*
+ * The coordination centre is a SERVER on the internet, not a device on this
+ * field, so it is drawn once as a fixed anchor above the covered region and
+ * every proven uplink runs to it. Nothing can drag it, delete it or fail to
+ * have it: what varies is whether any phone can reach it.
+ */
+var CENTRE_ANCHOR = { x: VIEW_W - 96, y: 22 };
+
 function regionAt(x, y) {
   for (var i = 0; i < REGIONS.length; i++) {
     var r = REGIONS[i];
@@ -7145,6 +7822,8 @@ function MockBackend(world) {
   this.received = new Map();     // packetId -> digest
   this.outbound = [];            // packets waiting to go back down to phones
   this.deliveredTo = new Map();  // gatewayToken -> Set(packetId)
+  this.tokensByNode = new Map(); // nodeToken -> gatewayToken, so register() is idempotent
+  this.telemetry = new Map();    // gatewayToken -> last heartbeat reported by that node
   this.tokenSeq = 0;
   this.uploads = 0;
   this.acks = 0;
@@ -7154,16 +7833,44 @@ function MockBackend(world) {
 MockBackend.prototype.clientFor = function (node) {
   var backend = this, world = this.world;
   return {
+    /*
+     * The centre is a server on the internet, so it is always THERE. What
+     * varies is whether this phone can reach it: a coordination phone carries
+     * its own uplink, everyone else needs to be standing in the covered region.
+     * GTW-001: only this live probe may prove a gateway — never a device count,
+     * never a network icon.
+     */
     probe: function () {
-      var reachable = world.backendPresent() && node.region() && node.region().internet;
+      var reachable = node.hasOwnUplink || (node.region() && node.region().internet);
       return Promise.resolve(reachable
-        ? { proven: true, atMs: world.medium.clockMs, latencyMs: 40, backendIdentity: "sim-backend-1" }
-        : { proven: false, atMs: world.medium.clockMs, failureReason: world.backendPresent() ? "no route from this region" : "no coordination centre in the world" });
+        ? { proven: true, atMs: world.medium.clockMs, latencyMs: node.hasOwnUplink ? 60 : 40, backendIdentity: "sim-backend-1" }
+        : { proven: false, atMs: world.medium.clockMs, failureReason: "no route from this region" });
     },
-    register: function () {
-      backend.tokenSeq += 1;
-      var token = "gw-" + backend.tokenSeq;
-      backend.deliveredTo.set(token, new Set());
+    /*
+     * Registration is a REPEATING heartbeat, not a one-off: the synchronizer
+     * re-registers every cycle so the centre sees current queue and battery
+     * figures instead of guessing from a stale row. That makes idempotence
+     * mandatory here. Minting a fresh token per call would hand every cycle an
+     * empty delivery set, so the downlink would re-send the same packets
+     * forever and no acknowledgement would ever stick.
+     */
+    register: function (nodeToken, regionCode, telemetry) {
+      var token = backend.tokensByNode.get(nodeToken);
+      if (!token) {
+        backend.tokenSeq += 1;
+        token = "gw-" + backend.tokenSeq;
+        backend.tokensByNode.set(nodeToken, token);
+        backend.deliveredTo.set(token, new Set());
+      }
+      if (telemetry) {
+        backend.telemetry.set(token, {
+          batteryBand: telemetry.batteryBand,
+          queueDepth: telemetry.queueDepth,
+          storedPackets: telemetry.storedPackets,
+          regionCode: regionCode,
+          atMs: world.medium.clockMs
+        });
+      }
       return Promise.resolve({ gatewayToken: token });
     },
     upload: function (request) {
@@ -7256,16 +7963,34 @@ MockBackend.prototype.publish = function (encoded) {
  * ========================================================================== */
 
 /*
- * ROL-001: the Expo app has exactly two local roles. Authority, coordinator and
- * radio-broadcaster are WEB roles (ROL-004) and are marked as such here, so the
- * simulator never implies the phone app can publish an official alert.
+ * ROL-001: the app has exactly two local roles, general-public and responder.
+ * Every device here is one of those two, or a WEB surface (ROL-004) with no
+ * Bluetooth of its own -- `webRole` is what `isMesh()` reads, so the simulator
+ * cannot imply the phone app publishes official alerts.
+ *
+ * The coordination phone is a PHONE, deliberately. The coordinator web role
+ * belongs to a person at a console; the thing that actually bridges internet
+ * and mesh is a handset with a proven gateway, exactly as in the codebase,
+ * where GatewaySynchronizer runs on a node and never on a server.
  */
 var KINDS = {
   public:    { label: "Public phone",       role: "general-public", webRole: null,                 sourceClass: SourceClass.GENERAL_PUBLIC,        accent: "navy" },
   responder: { label: "Responder phone",    role: "responder",      webRole: null,                 sourceClass: SourceClass.RESPONDER_PROVISIONED, accent: "green" },
   authority: { label: "Authority console",  role: null,             webRole: "authority-publisher", sourceClass: SourceClass.AUTHORITY_PROVISIONED, accent: "saffron" },
   radio:     { label: "Radio station",      role: null,             webRole: "radio-broadcaster",   sourceClass: SourceClass.AUTHORITY_PROVISIONED, accent: "saffron" },
-  backend:   { label: "Coordination centre", role: null,            webRole: "coordinator",         sourceClass: SourceClass.BACKEND,               accent: "plum" }
+  /*
+   * The coordination phone is a PHONE, not a server. It runs the same engine,
+   * the same relay loop and the same GatewaySynchronizer as any other handset;
+   * the only thing that sets it apart is an uplink of its own, so its probe
+   * succeeds wherever it stands. That makes it the bridge the architecture
+   * describes: it reaches the coordination centre over the internet, pulls down
+   * what the authority queued there, and spreads it over Bluetooth like any
+   * other packet it holds.
+   *
+   * The coordination centre itself is not a device on this field. It is a
+   * server on the internet, drawn as a fixed anchor and always present.
+   */
+  backend:   { label: "Coordination phone", role: "responder",      webRole: null,                  sourceClass: SourceClass.RESPONDER_PROVISIONED, accent: "plum" }
 };
 
 function SimNode(world, kind, x, y) {
@@ -7281,10 +8006,28 @@ function SimNode(world, kind, x, y) {
   this.created = [];
   this.selected = false;
 
-  if (kind === "backend") return;              // not a mesh participant
+  /* An uplink that does not depend on standing in the covered region. */
+  this.hasOwnUplink = kind === "backend";
+
   if (kind === "radio") {                      // transmits audio only
     this.campaign = null;
     this.broadcast = null;
+    return;
+  }
+  /*
+   * ROL-004 and the architecture's "Web application" layer: the authority
+   * console is a BROWSER surface. It has no native bridge, therefore no BLE
+   * adapter, no relay loop, no battery band and no gateway state of its own.
+   *
+   * Its records reach phones by the only two routes the architecture defines:
+   * the internet-to-mesh flow (centre outbound queue -> a gateway phone ->
+   * Bluetooth) and the radio-to-mesh flow (Tier 2 audio -> a listening phone
+   * -> Bluetooth). Giving it a mesh engine is what previously made an official
+   * alert appear to hop straight off the console over Bluetooth, which the
+   * product cannot do and must never be shown doing.
+   */
+  if (kind === "authority") {
+    this.sourceId = CODEC.newSourceId();
     return;
   }
 
@@ -7359,15 +8102,27 @@ function SimNode(world, kind, x, y) {
 }
 
 /**
- * Canvas position mapped onto real coordinates near Guwahati, so the packets
- * carry plausible geography and the policy engine's display-radius rule has
- * something real to measure. The mapping is presentation; the maths that uses
- * it is the real policy engine's.
+ * Canvas position mapped onto real coordinates at the CONFIGURED deployment
+ * centre, so the packets carry plausible geography and the policy engine's
+ * display-radius rule has something real to measure. Read from the deployment
+ * contract rather than a literal, so the field follows the platform instead of
+ * staying pinned to whichever city was current when this was written.
+ *
+ * The mapping is presentation; the maths that consumes it is the real policy
+ * engine's.
  */
-SimNode.prototype.latE7 = function () { return 262000000 - (this.y - VIEW_H / 2) * 900; };
-SimNode.prototype.lonE7 = function () { return 917000000 + (this.x - VIEW_W / 2) * 900; };
+var ORIGIN_LAT_E7 = Math.round(C.DEPLOYMENT.map.centerLat * 1e7);
+var ORIGIN_LON_E7 = Math.round(C.DEPLOYMENT.map.centerLon * 1e7);
+SimNode.prototype.latE7 = function () { return ORIGIN_LAT_E7 - (this.y - VIEW_H / 2) * 900; };
+SimNode.prototype.lonE7 = function () { return ORIGIN_LON_E7 + (this.x - VIEW_W / 2) * 900; };
 SimNode.prototype.region = function () { return regionAt(this.x, this.y); };
-SimNode.prototype.isMesh = function () { return this.kind !== "backend" && this.kind !== "radio"; };
+/**
+ * ROL-004, stated once: a WEB role is not a mesh participant. The authority
+ * console, the coordination centre and the radio station are browser/server
+ * surfaces with no native bridge, so none of them owns a Bluetooth adapter.
+ * Only the two local app roles (general-public, responder) are on the mesh.
+ */
+SimNode.prototype.isMesh = function () { return KINDS[this.kind].webRole === null; };
 SimNode.prototype.ctx = function () {
   return {
     sourceId: this.sourceId,
@@ -7390,7 +8145,9 @@ SimNode.prototype.location = function () {
  * ========================================================================== */
 
 function World() {
-  this.regionCode = "IN-AS-01";
+  /* Taken from the deployment contract, not a literal, so the field always
+     carries whatever region the platform is actually configured for. */
+  this.regionCode = C.DEPLOYMENT.regionCode;
   this.seq = 0;
   this.rangeUnits = 175;
   this.lossRate = 0;
@@ -7408,10 +8165,16 @@ function World() {
   this.started = false;
 }
 
-World.prototype.backendPresent = function () {
-  var found = false;
-  this.nodes.forEach(function (n) { if (n.kind === "backend") found = true; });
-  return found;
+/**
+ * Phones that currently hold a PROVEN gateway — the only routes the internet
+ * has into this mesh. The centre is always reachable in principle; this is who
+ * can actually carry something to or from it right now.
+ */
+World.prototype.gatewayNodes = function () {
+  var w = this;
+  return this.meshNodes().filter(function (n) {
+    return n.engine.isGatewayProven(w.medium.clockMs);
+  });
 };
 
 World.prototype.add = function (kind, x, y) {
@@ -7817,9 +8580,41 @@ async function runAction(node, key, incidentId) {
       atMs: node.world.medium.clockMs, reason: String(err.message || err) });
     return null;
   }
-  await node.engine.createLocal(built.packet, built.incidentId);
-  node.created.push({ packetId: built.packet.packetId, bytes: built.packet.bytes, at: node.world.medium.clockMs, action: key });
+  var entry = { packetId: built.packet.packetId, bytes: built.packet.bytes, at: node.world.medium.clockMs, action: key };
+  node.created.push(entry);
   if (node.created.length > 40) node.created.shift();
+
+  if (!node.isMesh()) {
+    /*
+     * Internet-to-mesh flow (02-... ): a web console hands the record to the
+     * coordination centre's OUTBOUND QUEUE. The centre is a server on the
+     * internet and is always there, so the queueing always succeeds -- but
+     * queued is not delivered. It reaches phones only when some phone with a
+     * PROVEN gateway downloads it, runs the same validator and policy every
+     * other arrival runs, and advertises it over Bluetooth. The console never
+     * touches the mesh itself.
+     */
+    node.world.backend.publish(built.packet);
+    entry.routedToCentre = true;
+    var carriers = node.world.gatewayNodes();
+    if (carriers.length) {
+      node.world.pushLog(node, {
+        category: "gateway", name: "queued-for-outbound", severity: "info",
+        atMs: node.world.medium.clockMs,
+        reason: "Queued at the centre. " + carriers.length + " phone(s) hold a proven gateway and will download it, validate it and advertise it."
+      });
+    } else {
+      node.world.pushLog(node, {
+        category: "gateway", name: "queued-with-no-carrier", severity: "warn",
+        atMs: node.world.medium.clockMs,
+        reason: "Queued at the centre, but no phone currently holds a proven gateway, so nothing can carry it into the mesh. Add a coordination phone, move a phone into the covered region, or broadcast it over Tier 2."
+      });
+    }
+    UI.selectPacket(built.packet.bytes, node);
+    return built.packet;
+  }
+
+  await node.engine.createLocal(built.packet, built.incidentId);
   UI.selectPacket(built.packet.bytes, node);
   return built.packet;
 }
@@ -7877,10 +8672,17 @@ async function buildCampaign(tower) {
   // Frames per packet, then the real interleaved burst schedule.
   var framesByHandle = new Map();
   packets.forEach(function (p, i) {
+    /*
+     * The COMPLETE canonical packet, not the header-stripped payload this used
+     * to send. A phone hearing a new campaign must not need a private copy of
+     * the Tier 1 header to recover the packet's identity or meaning, so the
+     * acoustic bytes are self-describing and are validated by the same decoder
+     * BLE and gateway ingress use. There is still only one ingress.
+     */
     framesByHandle.set(p.packetId, TIER2.toTier2Frames({
       campaignHandle: tower.campaignHandle, campaignVersion: 1, packetHandle: i + 1,
       messageType: p.messageType, priority: p.priority, severity: p.severity,
-      payload: p.bytes.subarray(ENVELOPE.HEADER_BYTES)
+      canonicalPacketBytes: p.bytes
     }));
   });
   var schedule = plan.manifest.burstSchedule.map(function (b) {
@@ -7919,9 +8721,9 @@ function renderPalette() {
   var grid = el("div", "add-grid");
   [["public", "Public phone", "Carries and relays. Can report."],
    ["responder", "Responder", "Sees SOS in full. Can accept and resolve."],
-   ["authority", "Authority console", "Publishes alerts, shelters, campaigns."],
-   ["radio", "Radio station", "Broadcasts a Tier 2 ggwave campaign."],
-   ["backend", "Coordination centre", "The internet endpoint. One is enough."]].forEach(function (k) {
+   ["authority", "Authority console", "Web role, no Bluetooth. Publishes via the centre or radio."],
+   ["radio", "Radio station", "Broadcasts a Tier 2 WavePX campaign."],
+   ["backend", "Coordination phone", "A phone with its own uplink. Bridges internet to mesh."]].forEach(function (k) {
     var b = el("button", "add-btn");
     b.appendChild(el("span", "ab-dot " + KINDS[k[0]].accent));
     var t = el("span", "ab-text");
@@ -7929,7 +8731,6 @@ function renderPalette() {
     t.appendChild(el("small", null, k[2]));
     b.appendChild(t);
     b.onclick = function () { addNodeInteractively(k[0]); };
-    if (k[0] === "backend" && world.backendPresent()) { b.disabled = true; b.title = "already in the world"; }
     grid.appendChild(b);
   });
   add.appendChild(grid);
@@ -7945,29 +8746,6 @@ function renderPalette() {
     function (v) { world.speed = v; }, function (v) { return v + "×"; }));
   box.appendChild(ctrl);
 
-  var app = el("div", "pane");
-  var built = SCREENS.filter(function (x) { return x.status === "complete"; }).length;
-  var partial = SCREENS.filter(function (x) { return x.status === "partial"; }).length;
-  app.appendChild(el("h3", null, "The Expo app"));
-  var appCard = el("div", "card");
-  appCard.appendChild(el("div", "sub-head", built + " of " + SCREENS.length + " screens built"));
-  var sl = el("div", "rows");
-  SCREENS.forEach(function (sc) {
-    var r = el("div", "row");
-    r.appendChild(el("span", "k", sc.title));
-    var v = el("span", "v", sc.status);
-    v.style.color = sc.status === "complete" ? "var(--green)" : sc.status === "partial" ? "var(--warn)" : "var(--ink-3)";
-    r.title = sc.requirements.join(", ");
-    r.appendChild(v);
-    sl.appendChild(r);
-  });
-  appCard.appendChild(sl);
-  app.appendChild(appCard);
-  app.appendChild(el("p", "note",
-    "Read live from the app's screen-registry.ts. The engine below the screens is built and is what this page runs; "
-    + (partial + built === 0 ? "the screens themselves are still scaffolds." : "the screens are partly built.")
-    + " Stock Expo Go drives the same engine over a simulated transport; real Bluetooth needs a development build."));
-  box.appendChild(app);
 
   var pre = el("div", "pane");
   pre.appendChild(el("h3", null, "Scenarios"));
@@ -8014,6 +8792,11 @@ function renderCanvas() {
   });
   parts.push('<text class="gap-label" x="' + VIEW_W / 2 + '" y="' + (VIEW_H - 8) + '" text-anchor="middle">drag a phone across the gap to carry packets between regions</text>');
 
+  // The coordination centre: on the internet, off the field.
+  parts.push('<g class="centre-anchor" transform="translate(' + CENTRE_ANCHOR.x + ',' + CENTRE_ANCHOR.y + ')">'
+    + '<rect x="-58" y="-13" width="116" height="26" rx="4"/>'
+    + '<text y="4" text-anchor="middle">Coordination centre</text></g>');
+
   // range ring on the selected device
   var sel = UI.selected ? world.node(UI.selected) : null;
   if (sel && sel.isMesh()) {
@@ -8033,15 +8816,11 @@ function renderCanvas() {
     parts.push('<line class="link" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"/>');
   });
 
-  // gateway uplinks
-  var backend = world.list().filter(function (n) { return n.kind === "backend"; })[0];
-  if (backend) {
-    world.meshNodes().forEach(function (n) {
-      if (n.engine.isGatewayProven(world.medium.clockMs)) {
-        parts.push('<line class="uplink" x1="' + n.x + '" y1="' + n.y + '" x2="' + backend.x + '" y2="' + backend.y + '"/>');
-      }
-    });
-  }
+  // Gateway uplinks. The coordination centre is a server on the internet, not
+  // a box on this field, so every proven uplink runs to the same fixed anchor.
+  world.gatewayNodes().forEach(function (n) {
+    parts.push('<line class="uplink" x1="' + n.x + '" y1="' + n.y + '" x2="' + CENTRE_ANCHOR.x + '" y2="' + CENTRE_ANCHOR.y + '"/>');
+  });
 
   // packets in flight (driven by real record-sent transport events)
   var now = performance.now();
@@ -8076,8 +8855,6 @@ function deviceSvg(n) {
   var out = '<g class="dev ' + k.accent + (selected ? " sel" : "") + '" data-id="' + n.id + '" transform="translate(' + n.x + ',' + n.y + ')">';
   if (n.kind === "radio") {
     out += '<path class="dev-body" d="M-20 12 L0 -14 L20 12 Z"/>';
-  } else if (n.kind === "backend") {
-    out += '<rect class="dev-body" x="-22" y="-14" width="44" height="28" rx="3"/><line class="dev-line" x1="-14" y1="-4" x2="14" y2="-4"/><line class="dev-line" x1="-14" y1="4" x2="14" y2="4"/>';
   } else if (n.kind === "authority") {
     out += '<rect class="dev-body" x="-20" y="-15" width="40" height="30" rx="3"/><line class="dev-line" x1="-11" y1="15" x2="11" y2="15"/>';
   } else {
@@ -8088,6 +8865,7 @@ function deviceSvg(n) {
     if (n.engine.isGatewayProven(world.medium.clockMs)) out += '<circle class="pip gw" cx="14" cy="-16" r="4"/>';
     if (n.listening) out += '<circle class="pip ear" cx="-14" cy="-16" r="4"/>';
     if (!n.relayOn) out += '<circle class="pip off" cx="14" cy="16" r="4"/>';
+    if (n.hasOwnUplink) out += '<circle class="pip uplink" cx="-14" cy="16" r="5"/>';
   }
   out += '<text class="dev-name" y="30" text-anchor="middle">' + shortName(n) + '</text>';
   if (n.isMesh()) out += '<text class="dev-sub" y="41" text-anchor="middle">' + n.nodeToken + '</text>';
@@ -8115,7 +8893,6 @@ function freeSpot() {
 
 function addNodeInteractively(kind) {
   var spot = freeSpot();
-  if (kind === "backend") { spot = { x: REGIONS[1].x + REGIONS[1].w - 60, y: REGIONS[1].y + 46 }; }
   if (kind === "radio") { spot = { x: VIEW_W / 2, y: 90 }; }
   var node = world.add(kind, spot.x, spot.y);
   if (kind === "radio") { node.audioRange = 260; node.profile = "audible-fast"; }
@@ -8176,9 +8953,11 @@ function renderInspector() {
   head.appendChild(el("h2", null, n.name));
   var tabs = el("div", "tabs");
   /* Tab names mirror the app's screen registry so the mapping is obvious. */
-  var available = n.isMesh()
-    ? [["device", "Readiness"], ["packet", "Packet"], ["gates", "Diagnostics"], ["incidents", "Active SOS"]]
-    : (n.kind === "radio" ? [["radio", "Tier 2"], ["packet", "Packet"]] : [["centre", "Centre"], ["packet", "Packet"]]);
+  var phoneTabs = [["device", "Readiness"], ["packet", "Packet"], ["gates", "Diagnostics"], ["incidents", "Active SOS"]];
+  var available = n.kind === "backend" ? phoneTabs.concat([["centre", "Centre"]])
+    : n.isMesh() ? phoneTabs
+    : n.kind === "radio" ? [["radio", "Tier 2"], ["packet", "Packet"]]
+    : [["console", "Console"], ["packet", "Packet"]];
   var valid = available.map(function (t) { return t[0]; });
   if (valid.indexOf(UI.tab) < 0) UI.tab = valid[0];
   available.forEach(function (t) {
@@ -8198,6 +8977,7 @@ function renderInspector() {
   else if (UI.tab === "gates") renderGatesTab(body, n);
   else if (UI.tab === "incidents") renderIncidentsTab(body, n);
   else if (UI.tab === "radio") renderRadioTab(body, n);
+  else if (UI.tab === "console") renderConsoleTab(body, n);
   else if (UI.tab === "centre") renderCentreTab(body, n);
 }
 
@@ -8283,7 +9063,29 @@ function renderDeviceTab(body, n) {
   bat.appendChild(el("p", "note", "At CRITICAL the policy engine stops relaying anything below response-control priority, and the routing score refuses outright."));
   body.appendChild(bat);
 
-  // actions
+  body.appendChild(actionsBlock(n));
+
+  var recent = el("div", "block");
+  recent.appendChild(el("h3", null, "Last packets this device handled"));
+  var c = el("div", "card"), rs = el("div", "rows");
+  var items = n.ingests.slice(-8).reverse();
+  if (!items.length) rs.appendChild(el("div", "row empty-row", "nothing yet"));
+  items.forEach(function (s) {
+    var r = el("button", "row link-row");
+    var name = s.validation.ok ? TYPE_NAME[s.validation.packet.header.type] : "rejected";
+    r.appendChild(el("span", "k", name));
+    var v = el("span", "v", s.accepted ? (s.storeOutcome || "accepted") : (s.validation.reason || "refused"));
+    v.style.color = s.accepted ? "var(--green)" : "var(--bad)";
+    r.appendChild(v);
+    r.onclick = function () { UI.selectPacket(s.bytes, n); UI.lastIngest = s; UI.tab = "packet"; renderInspector(); };
+    rs.appendChild(r);
+  });
+  c.appendChild(rs); recent.appendChild(c);
+  body.appendChild(recent);
+}
+
+/** The action palette for one device. Shared by the phone and console tabs. */
+function actionsBlock(n) {
   var act = el("div", "block");
   act.appendChild(el("h3", null, "Do something"));
   var list = el("div", "actions");
@@ -8306,28 +9108,12 @@ function renderDeviceTab(body, n) {
     list.appendChild(b);
   });
   act.appendChild(list);
-  body.appendChild(act);
-
-  var recent = el("div", "block");
-  recent.appendChild(el("h3", null, "Last packets this device handled"));
-  var c = el("div", "card"), rs = el("div", "rows");
-  var items = n.ingests.slice(-8).reverse();
-  if (!items.length) rs.appendChild(el("div", "row empty-row", "nothing yet"));
-  items.forEach(function (s) {
-    var r = el("button", "row link-row");
-    var name = s.validation.ok ? TYPE_NAME[s.validation.packet.header.type] : "rejected";
-    r.appendChild(el("span", "k", name));
-    var v = el("span", "v", s.accepted ? (s.storeOutcome || "accepted") : (s.validation.reason || "refused"));
-    v.style.color = s.accepted ? "var(--green)" : "var(--bad)";
-    r.appendChild(v);
-    r.onclick = function () { UI.selectPacket(s.bytes, n); UI.lastIngest = s; UI.tab = "packet"; renderInspector(); };
-    rs.appendChild(r);
-  });
-  c.appendChild(rs); recent.appendChild(c);
-  body.appendChild(recent);
+  return act;
 }
 
 function incidentChoices(node, action) {
+  /* A web console holds no incident store of its own; its actions never need one. */
+  if (!node.engine) return [];
   var views = node.engine.incidents.list();
   if (action.needsOwnIncident) {
     return views.filter(function (v) { return v.ownedLocally; }).map(function (v) { return v.incidentId; });
@@ -8655,7 +9441,7 @@ function renderGatesTab(body, n) {
   body.appendChild(card);
 
   if (!v.ok || !s.policy) {
-    body.appendChild(el("p", "note", "One pipeline for every transport. Bluetooth, ggwave and the internet download all enter through it, and a refusal stores nothing, shows nothing and relays nothing."));
+    body.appendChild(el("p", "note", "One pipeline for every transport. Bluetooth, WavePX and the internet download all enter through it, and a refusal stores nothing, shows nothing and relays nothing."));
     return;
   }
 
@@ -8796,15 +9582,15 @@ function renderRadioTab(body, tower) {
   });
 
   body.appendChild(rowsCard([
-    ["profile", TIER2.GGWAVE_PROFILES[tower.profile].label + " · " + TIER2.GGWAVE_PROFILES[tower.profile].bytesPerSecond + " B/s"],
+    ["profile", TIER2.WAVEPX_PROFILES[tower.profile].label + " · " + TIER2.WAVEPX_PROFILES[tower.profile].bytesPerSecond + " B/s"],
     ["audio radius", Math.round(tower.audioRange * METRES_PER_UNIT) + " m"],
     ["phones listening", String(listeners.length)],
     ["state", tower.broadcast ? "broadcasting " + tower.broadcast.index + "/" + tower.broadcast.schedule.length : "idle"]
   ]));
 
   var seg = el("div", "seg");
-  Object.keys(TIER2.GGWAVE_PROFILES).forEach(function (p) {
-    var b = el("button", null, TIER2.GGWAVE_PROFILES[p].label);
+  Object.keys(TIER2.WAVEPX_PROFILES).forEach(function (p) {
+    var b = el("button", null, TIER2.WAVEPX_PROFILES[p].label);
     b.setAttribute("aria-pressed", String(tower.profile === p));
     b.onclick = function () { tower.profile = p; renderInspector(); };
     seg.appendChild(b);
@@ -8882,16 +9668,75 @@ function renderRadioTab(body, tower) {
   }
 }
 
+/* ---- authority console tab --------------------------------------------------- */
+
+function renderConsoleTab(body, node) {
+  var carriers = world.gatewayNodes();
+  var radios = world.list().filter(function (n) { return n.kind === "radio"; });
+
+  body.appendChild(rowsCard([
+    ["web role", "authority-publisher"],
+    ["local app role", "none — this is not a phone"],
+    ["Bluetooth", "none (ROL-004)", "ink-3"],
+    ["records published", String(node.created.length)]
+  ]));
+  body.appendChild(el("p", "note", "An authority console is a browser surface. It has no native bridge, so it never advertises, scans or relays. Everything it publishes reaches phones through the coordination centre's outbound queue, or over a Tier 2 radio broadcast — never straight off this console over Bluetooth."));
+
+  body.appendChild(actionsBlock(node));
+
+  var routes = el("div", "block");
+  routes.appendChild(el("h3", null, "Routes to the mesh"));
+  routes.appendChild(rowsCard([
+    ["internet-to-mesh",
+      carriers.length ? carriers.length + " phone(s) with a proven gateway can carry it" : "queued, but no phone holds a proven gateway",
+      carriers.length ? "green" : "warn"],
+    ["radio-to-mesh",
+      radios.length ? radios.length + " radio station" + (radios.length > 1 ? "s" : "") + " available" : "no radio station in the world",
+      radios.length ? "green" : "ink-3"]
+  ]));
+  routes.appendChild(el("p", "note", "A gateway phone runs the same 15 gates and the same policy engine on a downloaded packet as on one that arrived over Bluetooth. There is no privileged ingress for authority content: the source class is what earns it a different policy outcome, not the path it travelled."));
+  body.appendChild(routes);
+
+  var pub = el("div", "block");
+  pub.appendChild(el("h3", null, "Published"));
+  var rows = node.created.slice().reverse().map(function (c) {
+    var d = CODEC.decodePacket(c.bytes);
+    return [
+      d.ok ? TYPE_NAME[d.packet.header.type] : "undecodable",
+      c.routedToCentre ? "queued at centre" : "awaiting a route",
+      c.routedToCentre ? "green" : "warn"
+    ];
+  });
+  pub.appendChild(rowsCard(rows.length ? rows : [["—", "nothing published yet"]]));
+  body.appendChild(pub);
+}
+
 /* ---- centre tab -------------------------------------------------------------- */
 
 function renderCentreTab(body, node) {
   var b = world.backend;
+  body.appendChild(el("p", "note", "The coordination centre is a SERVER on the internet, not a device on this field. This phone carries its own uplink, so it can reach the centre wherever it stands — that is the only thing separating it from any other handset here. Everything it pulls down re-enters the mesh over Bluetooth like any packet it holds."));
   body.appendChild(rowsCard([
     ["packets accepted", String(b.received.size)],
     ["acknowledgements queued", String(b.acks)],
-    ["upload items seen", String(b.uploads)]
+    ["upload items seen", String(b.uploads)],
+    ["registered gateways", String(b.tokensByNode.size)]
   ]));
   body.appendChild(el("p", "note", "The centre revalidates every upload with the same 15 gates the phones run — there is no privileged backend ingress. When it accepts a packet it builds a real BACKEND_ACKNOWLEDGEMENT, which travels back down through a gateway phone and then across Bluetooth. Only that acknowledgement reaching the reporter may claim the centre received it."));
+
+  var hb = el("div", "block");
+  hb.appendChild(el("h3", null, "Heartbeat telemetry"));
+  var beats = [];
+  b.telemetry.forEach(function (t, token) {
+    beats.push([
+      token,
+      t.queueDepth + " queued · " + t.storedPackets + " stored" +
+        (t.batteryBand === undefined ? "" : " · battery band " + t.batteryBand)
+    ]);
+  });
+  hb.appendChild(rowsCard(beats.length ? beats : [["—", "no phone has proved a gateway yet"]]));
+  hb.appendChild(el("p", "note", "Registration repeats on every gateway cycle and carries queue depth, stored-packet count and battery band. That is measured runtime state reported by the phone — not a seeded row and not a browser network icon."));
+  body.appendChild(hb);
 
   var blk = el("div", "block");
   blk.appendChild(el("h3", null, "Which phones can reach it"));
@@ -9060,11 +9905,11 @@ var PRESETS = [
   {
     group: "Roles and policy", name: "Who said so",
     blurb: "The same hazard, reported by a phone and by an authority.",
-    watch: "Two HAZARD packets of the same shape carrying different trust. Open each in the Packet tab: one is Community reported, the other Authority (demo-provisioned). Neither says verified - that word is not in the vocabulary.",
+    watch: "Two HAZARD packets of the same shape carrying different trust. Open each in the Packet tab: one is Community reported, the other Authority (demo-provisioned). Neither says verified - that word is not in the vocabulary. Note the routes differ too: the phone's hazard goes straight onto Bluetooth, while the console's is queued at the centre and only enters the mesh once a gateway phone downloads and validates it.",
     build: function () {
-      var a = world.add("public", 150, 250);
-      world.add("authority", 300, 200);
-      world.add("responder", 240, 360);
+      var a = world.add("public", 590, 270);   // in coverage: this one is the gateway
+      world.add("authority", 790, 160);
+      world.add("responder", 450, 310);        // dark region, Bluetooth only
       return a;
     },
     open: function (a) {
@@ -9077,11 +9922,26 @@ var PRESETS = [
 
   /* ---- the internet path ------------------------------------------------ */
   {
+    group: "The internet path", name: "Coordination phone in the dark",
+    blurb: "No coverage anywhere. One handset carries its own uplink.",
+    watch: "Every phone here is in the dark region, so none of them can reach the centre - except the coordination phone, which has an uplink of its own. Publish from the console and watch it arrive at the centre, get pulled down by that one phone, pass the same 15 gates every other arrival passes, and then spread to phones with no internet at all over Bluetooth.",
+    build: function () {
+      var a = world.add("backend", 250, 250);  // its own uplink, standing in the dark
+      world.add("authority", 800, 140);
+      world.add("public", 380, 330);
+      world.add("public", 300, 450);
+      return a;
+    },
+    open: function () {
+      var auth = world.list().filter(function (n) { return n.kind === "authority"; })[0];
+      return auth ? runAction(auth, "alert") : null;
+    }
+  },
+  {
     group: "The internet path", name: "Two regions",
     blurb: "One region dark, one with an uplink, and a gap to walk.",
     watch: "Drag the middle phone into Region B. Its live probe succeeds, the upload goes out, the centre revalidates and answers. Drag it back and the reporter learns the centre received it - and the gateway flag drops, because the next probe fails.",
     build: function () {
-      world.add("backend", REGIONS[1].x + REGIONS[1].w - 60, REGIONS[1].y + 46);
       var a = world.add("public", 110, 200);
       world.add("public", 250, 260);
       world.add("responder", 600, 300);
@@ -9095,7 +9955,6 @@ var PRESETS = [
     blurb: "A coordination centre exists. Nobody can reach it.",
     watch: "Every probe fails with no route from this region, so no phone ever claims a gateway. The SOS still relays perfectly across the mesh - and nothing anywhere pretends the centre has seen it.",
     build: function () {
-      world.add("backend", REGIONS[1].x + REGIONS[1].w - 60, REGIONS[1].y + 46);
       var a = world.add("public", 120, 220);
       world.add("public", 250, 320);
       world.add("responder", 370, 430);
@@ -9108,7 +9967,6 @@ var PRESETS = [
     blurb: "A chain long enough to span both regions unaided.",
     watch: "Nobody has to walk. The chain reaches out of the dark region into the covered one, so an SOS from the far corner uploads through a phone several hops away that it will never meet.",
     build: function () {
-      world.add("backend", REGIONS[1].x + REGIONS[1].w - 60, REGIONS[1].y + 46);
       var a = world.add("public", 300, 300);
       world.add("public", 420, 380);
       world.add("public", 545, 300);
@@ -9256,7 +10114,136 @@ function loop() {
   requestAnimationFrame(function () { renderCanvas(); });
 }
 
+/* ========================================================================== *
+ * 7. Side columns — collapsible and resizable.
+ *
+ * The field is the thing being watched, so both flanking panels get out of the
+ * way on demand and hold whatever width the operator gives them. Sizes live in
+ * localStorage, which is per-viewer and may be unavailable (private windows,
+ * blocked site data) — every access is guarded and the defaults stand alone.
+ * ========================================================================== */
+
+var COLUMN_STORE_KEY = "dsm.sim.columns.v1";
+
+var COLUMNS = {
+  left:  { key: "left",  colId: "col-left",  rzId: "rz-left",  btnId: "rz-toggle-left",
+           cssVar: "--w-left",  def: 224, min: 168, max: 460, label: "build panel" },
+  right: { key: "right", colId: "col-right", rzId: "rz-right", btnId: "rz-toggle-right",
+           cssVar: "--w-right", def: 404, min: 280, max: 680, label: "inspector panel" }
+};
+
+function clampWidth(v, lo, hi) { return Math.max(lo, Math.min(hi, Math.round(v))); }
+
+function loadColumnPrefs() {
+  Object.keys(COLUMNS).forEach(function (k) {
+    COLUMNS[k].width = COLUMNS[k].def;
+    COLUMNS[k].collapsed = false;
+  });
+  try {
+    var saved = JSON.parse(localStorage.getItem(COLUMN_STORE_KEY) || "null");
+    if (!saved) return;
+    Object.keys(COLUMNS).forEach(function (k) {
+      var c = COLUMNS[k], s = saved[k];
+      if (!s) return;
+      if (typeof s.width === "number" && isFinite(s.width)) c.width = clampWidth(s.width, c.min, c.max);
+      c.collapsed = s.collapsed === true;
+    });
+  } catch (e) { /* unreadable or absent: the defaults above already applied */ }
+}
+
+function saveColumnPrefs() {
+  try {
+    var out = {};
+    Object.keys(COLUMNS).forEach(function (k) {
+      out[k] = { width: COLUMNS[k].width, collapsed: COLUMNS[k].collapsed };
+    });
+    localStorage.setItem(COLUMN_STORE_KEY, JSON.stringify(out));
+  } catch (e) { /* the layout still works; it just will not persist */ }
+}
+
+function applyColumn(k) {
+  var c = COLUMNS[k];
+  document.documentElement.style.setProperty(c.cssVar, (c.collapsed ? 0 : c.width) + "px");
+  c.col.classList.toggle("collapsed", c.collapsed);
+  c.rz.classList.toggle("locked", c.collapsed);
+  c.rz.setAttribute("aria-valuenow", String(c.collapsed ? 0 : c.width));
+  c.btn.setAttribute("aria-expanded", String(!c.collapsed));
+  var verb = c.collapsed ? "Show the " : "Hide the ";
+  c.btn.setAttribute("aria-label", verb + c.label);
+  c.btn.title = verb + c.label;
+  /* The chevron points where the panel will go. */
+  var pointsLeft = (k === "left") !== c.collapsed;
+  c.btn.textContent = pointsLeft ? "‹" : "›";
+}
+
+function setupColumns() {
+  loadColumnPrefs();
+  Object.keys(COLUMNS).forEach(function (k) {
+    var c = COLUMNS[k];
+    c.col = document.getElementById(c.colId);
+    c.rz = document.getElementById(c.rzId);
+    c.btn = document.getElementById(c.btnId);
+    if (!c.col || !c.rz || !c.btn) return;
+    c.rz.setAttribute("aria-valuemin", String(c.min));
+    c.rz.setAttribute("aria-valuemax", String(c.max));
+
+    var dragging = false, startX = 0, startW = 0;
+
+    c.rz.addEventListener("pointerdown", function (e) {
+      if (c.collapsed || e.target === c.btn) return;
+      dragging = true; startX = e.clientX; startW = c.width;
+      try { c.rz.setPointerCapture(e.pointerId); } catch (err) {}
+      c.rz.classList.add("dragging");
+      e.preventDefault();
+    });
+    c.rz.addEventListener("pointermove", function (e) {
+      if (!dragging) return;
+      // The right column grows as the pointer travels left, so its delta inverts.
+      var delta = (e.clientX - startX) * (k === "left" ? 1 : -1);
+      c.width = clampWidth(startW + delta, c.min, c.max);
+      applyColumn(k);
+    });
+    var endDrag = function (e) {
+      if (!dragging) return;
+      dragging = false;
+      c.rz.classList.remove("dragging");
+      try { c.rz.releasePointerCapture(e.pointerId); } catch (err) {}
+      saveColumnPrefs();
+    };
+    c.rz.addEventListener("pointerup", endDrag);
+    c.rz.addEventListener("pointercancel", endDrag);
+
+    // Double-click restores the default width: the escape hatch from a bad drag.
+    c.rz.addEventListener("dblclick", function (e) {
+      if (e.target === c.btn) return;
+      c.width = c.def; c.collapsed = false;
+      applyColumn(k); saveColumnPrefs();
+    });
+
+    c.rz.addEventListener("keydown", function (e) {
+      var step = e.shiftKey ? 32 : 8;
+      if (e.key === "Enter" || e.key === " ") {
+        c.collapsed = !c.collapsed;
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        c.collapsed = false;
+        c.width = clampWidth(c.width + (e.key === "ArrowRight" ? step : -step) * (k === "left" ? 1 : -1), c.min, c.max);
+      } else return;
+      e.preventDefault();
+      applyColumn(k); saveColumnPrefs();
+    });
+
+    c.btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      c.collapsed = !c.collapsed;
+      applyColumn(k); saveColumnPrefs();
+    });
+
+    applyColumn(k);
+  });
+}
+
 function boot() {
+  setupColumns();
   // Start the clock at a real wall time so created/expiry values are real seconds.
   world.medium.advance(Date.UTC(2026, 7, 22, 9, 14, 0)).then(function () {
     bindStage();

@@ -37,6 +37,50 @@ class AndroidRadioBridgeModule : Module() {
   private val peerDevices = ConcurrentHashMap<String, BluetoothDevice>()
   private val addressTokens = ConcurrentHashMap<String, String>()
   private val clientGatts = ConcurrentHashMap<String, BluetoothGatt>()
+  /**
+   * Device addresses we have called disconnect() on and not yet seen
+   * STATE_DISCONNECTED for.
+   *
+   * Reusing a client whose teardown is still in flight is the one race the
+   * cache introduces: a late DISCONNECTED callback from the PREVIOUS session
+   * would resolve, through clientGatts, to the sessionId of the NEW one and
+   * tear it down. Before the cache existed every session owned a distinct
+   * BluetoothGatt, so a stale callback could never name a live session.
+   */
+  private val awaitingDisconnect: MutableSet<String> = ConcurrentHashMap.newKeySet()
+  /**
+   * BluetoothGatt clients kept alive BETWEEN sessions, most-recently-used last.
+   *
+   * WHY: a BluetoothGatt object owns Android's cached ATT service table for that
+   * peer. close() destroys it, so every session used to re-run a full
+   * discoverServices() -- roughly 10-30 ATT round trips at a 30-50ms connection
+   * interval, which is the single largest item in session setup. disconnect()
+   * drops the radio link but KEEPS the object and its cache, so a later
+   * connect() on the same object skips discovery.
+   *
+   * KEYED BY DEVICE ADDRESS, NOT BY PEER TOKEN. Node tokens rotate every 15
+   * minutes (ADVERTISEMENT.TOKEN_ROTATION_MS), so a token-keyed cache would see
+   * the same handset as a new peer four times an hour, allocate a fresh client
+   * each time and miss the cache on every rotation. The address never leaves
+   * this device -- the rotating token is what protects privacy ON AIR.
+   *
+   * BOUNDED, because a GATT client is a scarce app-wide resource (Android
+   * allows on the order of 32) and leaking them eventually makes every
+   * connection fail. accessOrder=true makes this an LRU; the eldest entry is
+   * fully closed on eviction.
+   *
+   * The one-object-per-address invariant is load-bearing: ATT MTU is negotiated
+   * per ACL LINK, not per GATT client, so a second client on the same link has
+   * its configureMTU() swallowed with no callback and the handshake stalls.
+   */
+  private val gattCache = object : LinkedHashMap<String, BluetoothGatt>(MAX_CACHED_GATT_CLIENTS, 0.75f, true) {
+    @SuppressLint("MissingPermission")
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BluetoothGatt>): Boolean {
+      if (size <= MAX_CACHED_GATT_CLIENTS) return false
+      try { eldest.value.disconnect(); eldest.value.close() } catch (_: Exception) {}
+      return true
+    }
+  }
   private val sessionPeers = ConcurrentHashMap<String, String>()
   private val serverDevices = ConcurrentHashMap<String, BluetoothDevice>()
   private val pendingSessions = ConcurrentHashMap<String, Promise>()
@@ -88,7 +132,7 @@ class AndroidRadioBridgeModule : Module() {
     }
     AsyncFunction("startRelay") { advertisementBase64: String, mode: String -> startRelay(advertisementBase64, mode) }
     AsyncFunction("stopRelay") { stopRelay() }
-    AsyncFunction("updateAdvertisement") { value: String -> advertisement = Base64.decode(value, Base64.NO_WRAP); restartAdvertising() }
+    AsyncFunction("updateAdvertisement") { value: String -> updateAdvertisement(Base64.decode(value, Base64.NO_WRAP)) }
     AsyncFunction("openSession") { peerToken: String, mode: String, promise: Promise -> openSession(peerToken, mode, promise) }
     AsyncFunction("closeSession") { sessionId: String -> closeSession(sessionId) }
     AsyncFunction("sendRecord") { sessionId: String, packetId: String, bytesBase64: String, promise: Promise -> sendRecord(sessionId, packetId, Base64.decode(bytesBase64, Base64.NO_WRAP), promise) }
@@ -237,7 +281,7 @@ class AndroidRadioBridgeModule : Module() {
     if (classicReceiverRegistered) { try { context.unregisterReceiver(classicReceiver) } catch (_: Exception) {}; classicReceiverRegistered = false }
     try { classicServer?.close() } catch (_: Exception) {}; classicServer = null
     classicSockets.values.forEach { try { it.close() } catch (_: Exception) {} }; classicSockets.clear()
-    clientGatts.values.forEach { it.close() }; clientGatts.clear(); gattServer?.close(); gattServer = null
+    closeAllGatts(); gattServer?.close(); gattServer = null
     pendingSessions.forEach { (_, promise) -> promise.reject("E_RELAY_STOPPED", "Relay stopped before the session opened", null) }; pendingSessions.clear()
     activeWrites.forEach { (_, write) -> write.promise.reject("E_RELAY_STOPPED", "Relay stopped before the record was written", null) }; activeWrites.clear()
     writeQueues.values.forEach { queue -> while (queue.isNotEmpty()) queue.removeFirst().promise.reject("E_RELAY_STOPPED", "Relay stopped before the record was written", null) }; writeQueues.clear()
@@ -301,6 +345,28 @@ class AndroidRadioBridgeModule : Module() {
     advertiser?.startAdvertising(settings, data, advertiseCallback)
   }
 
+  /**
+   * Republishes the discovery summary, but ONLY when the bytes actually changed.
+   *
+   * restartAdvertising() is stop-then-start: there is a window in which this
+   * node advertises nothing and is therefore undiscoverable, and the restart is
+   * asynchronous and can fail (ADVERTISE_FAILED_ALREADY_STARTED,
+   * TOO_MANY_ADVERTISERS) -- in which case the node stays dark until something
+   * republishes again.
+   *
+   * The caller cannot be trusted to only call this on a change: the JS side
+   * refreshes on every queue-epoch move AND on the housekeeping tick, so an
+   * idle node was tearing its own advertiser down on a timer for no reason.
+   * The 12 advertisement bytes are the whole state, so comparing them here is
+   * exact.
+   */
+  @SuppressLint("MissingPermission")
+  private fun updateAdvertisement(bytes: ByteArray) {
+    if (advertisement.contentEquals(bytes)) return
+    advertisement = bytes
+    restartAdvertising()
+  }
+
   @SuppressLint("MissingPermission")
   private fun restartAdvertising() { if (advertiser == null) return; advertiser?.stopAdvertising(advertiseCallback); startAdvertising() }
 
@@ -348,7 +414,7 @@ class AndroidRadioBridgeModule : Module() {
       try { advertiser?.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
       try { scanner?.stopScan(scanCallback) } catch (_: Exception) {}
       advertiser = null; scanner = null
-      clientGatts.values.forEach { it.close() }; clientGatts.clear()
+      closeAllGatts()
       try { gattServer?.close() } catch (_: Exception) {}; gattServer = null
       // selectedMode is what openSession() and recordReceived() read, so the
       // whole native surface follows this one assignment.
@@ -451,8 +517,66 @@ class AndroidRadioBridgeModule : Module() {
     val sessionId = "ble-${System.currentTimeMillis()}-${++sessionCounter}"
     sessionPeers[sessionId] = peerToken; pendingSessions[sessionId] = promise
     scheduleSessionTimeout(sessionId)
-    val gatt = if (Build.VERSION.SDK_INT >= 23) device.connectGatt(context, false, clientCallback, BluetoothDevice.TRANSPORT_LE) else device.connectGatt(context, false, clientCallback)
-    clientGatts[sessionId] = gatt
+    clientGatts[sessionId] = acquireGatt(device)
+  }
+
+  /**
+   * Returns a connecting GATT client for `device`, reusing the cached one when
+   * there is one.
+   *
+   * connect() on a live object re-establishes the link and lets the subsequent
+   * discoverServices() answer from Android's cache instead of the air. If the
+   * object has been released by the stack, connect() returns false and we fall
+   * back to a fresh direct connectGatt so a stale cache entry can never wedge a
+   * peer -- reuse is an optimisation, never a dependency.
+   */
+  @SuppressLint("MissingPermission")
+  private fun acquireGatt(device: BluetoothDevice): BluetoothGatt {
+    val address = device.address
+    val cached = synchronized(gattCache) { gattCache[address] }
+
+    // Reuse only when the previous link is confirmed down. Reconnecting over an
+    // unfinished teardown is what would let a stale callback kill a live
+    // session, and it is also undefined behaviour in the stack.
+    if (cached != null && !awaitingDisconnect.contains(address)) {
+      val reconnecting = try { cached.connect() } catch (_: Exception) { false }
+      if (reconnecting) return cached
+    }
+
+    // No cache, teardown unfinished, or the stack refused the reuse. Release the
+    // old client before opening a new one: exactly one GATT client may exist per
+    // address, because ATT MTU is negotiated per ACL link and a second client
+    // has its configureMTU() swallowed with no callback.
+    if (cached != null) {
+      synchronized(gattCache) { gattCache.remove(address) }
+      try { cached.disconnect(); cached.close() } catch (_: Exception) {}
+      awaitingDisconnect.remove(address)
+    }
+
+    val fresh =
+      if (Build.VERSION.SDK_INT >= 23) device.connectGatt(context, false, clientCallback, BluetoothDevice.TRANSPORT_LE)
+      else device.connectGatt(context, false, clientCallback)
+    synchronized(gattCache) { gattCache[address] = fresh }
+    return fresh
+  }
+
+  /** Releases every GATT client. Only for teardown and the Classic fallback. */
+  @SuppressLint("MissingPermission")
+  private fun closeAllGatts() {
+    synchronized(gattCache) {
+      gattCache.values.forEach { try { it.disconnect(); it.close() } catch (_: Exception) {} }
+      gattCache.clear()
+    }
+    awaitingDisconnect.clear()
+    clientGatts.clear()
+  }
+
+  /** Drops a client from the cache and releases it. For error paths only. */
+  @SuppressLint("MissingPermission")
+  private fun discardGatt(gatt: BluetoothGatt) {
+    synchronized(gattCache) { gattCache.entries.removeAll { it.value === gatt } }
+    awaitingDisconnect.remove(gatt.device.address)
+    try { gatt.disconnect(); gatt.close() } catch (_: Exception) {}
   }
 
   @SuppressLint("MissingPermission")
@@ -498,6 +622,8 @@ class AndroidRadioBridgeModule : Module() {
           failSession(sessionId, "E_GATT_MTU_NEGOTIATION", "Could not start ATT MTU negotiation with the peer")
         }
       } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+        // Teardown confirmed: this client may be reused from the cache again.
+        awaitingDisconnect.remove(gatt.device.address)
         rejectPendingSession(sessionId, "E_GATT_DISCONNECTED", "Peer disconnected before the session was ready")
         failWrites(sessionId, "E_GATT_DISCONNECTED", "Peer disconnected before the record was written")
         closeFromNative(sessionId, if (status == BluetoothGatt.GATT_SUCCESS) "peer-closed" else "error")
@@ -758,7 +884,7 @@ class AndroidRadioBridgeModule : Module() {
   private fun recordSent(sessionId: String, packetId: String, byteCount: Int) { accountSent(sessionId, byteCount); emit(mapOf("kind" to "record-sent", "sessionId" to sessionId, "peerToken" to (sessionPeers[sessionId] ?: ""), "packetId" to packetId, "byteCount" to byteCount, "atMs" to System.currentTimeMillis())) }
 
   @SuppressLint("MissingPermission")
-  private fun closeSession(sessionId: String) { cancelSessionTimeout(sessionId); pendingSessions.remove(sessionId)?.reject("E_SESSION_CLOSED", "Session closed before setup completed", null); failWrites(sessionId, "E_SESSION_CLOSED", "Session closed before the record was written"); try { classicSockets.remove(sessionId)?.close() } catch (_: Exception) {}; clientGatts.remove(sessionId)?.run { disconnect(); close() }; serverDevices.remove(sessionId)?.let { gattServer?.cancelConnection(it) }; closeFromNative(sessionId, "complete") }
+  private fun closeSession(sessionId: String) { cancelSessionTimeout(sessionId); pendingSessions.remove(sessionId)?.reject("E_SESSION_CLOSED", "Session closed before setup completed", null); failWrites(sessionId, "E_SESSION_CLOSED", "Session closed before the record was written"); try { classicSockets.remove(sessionId)?.close() } catch (_: Exception) {}; clientGatts.remove(sessionId)?.let { awaitingDisconnect.add(it.device.address); it.disconnect() }; serverDevices.remove(sessionId)?.let { gattServer?.cancelConnection(it) }; closeFromNative(sessionId, "complete") }
 
   /**
    * Aborts a half-open session with a named cause.
@@ -787,7 +913,7 @@ class AndroidRadioBridgeModule : Module() {
     cancelSessionTimeout(sessionId)
     transportError(code, message, true)
     pendingSessions.remove(sessionId)?.reject(code, message, null)
-    clientGatts.remove(sessionId)?.run { disconnect(); close() }
+    clientGatts.remove(sessionId)?.let { discardGatt(it) }
     closeFromNative(sessionId, "error")
   }
   private fun closeFromNative(sessionId: String, reason: String) { cancelSessionTimeout(sessionId); negotiatedMtu.remove(sessionId); val recordsAccepted = sessionRecordsAccepted.remove(sessionId) ?: 0; val bytesTransferred = sessionBytesTransferred.remove(sessionId) ?: 0; val peer = sessionPeers.remove(sessionId) ?: return; emit(mapOf("kind" to "session-closed", "sessionId" to sessionId, "peerToken" to peer, "reason" to reason, "recordsAccepted" to recordsAccepted, "bytesTransferred" to bytesTransferred, "atMs" to System.currentTimeMillis())) }
@@ -816,6 +942,11 @@ class AndroidRadioBridgeModule : Module() {
      * Nothing enforces that these stay in step with the TypeScript constants:
      * tools/boundaries only scans .ts/.tsx. Change one, change both.
      */
+    /**
+     * GATT clients kept alive between sessions. Small on purpose: a demo mesh is
+     * a handful of handsets, and Android's app-wide client budget is roughly 32.
+     */
+    const val MAX_CACHED_GATT_CLIENTS = 6
     const val REQUIRED_ATT_MTU = 247
     const val MAX_RECORD_BYTES = 244
     val SERVICE_UUID: UUID = UUID.fromString("7d4f0000-9a1c-4b6e-8f21-3c5d7e9a1b02")

@@ -16,3 +16,4 @@ export * from './envelope-codec.js';
 export * from './size-limits.js';
 export * from './packet-codec.js';
 export * from './builders.js';
+export * from './fit-text.js';

@@ -12,16 +12,19 @@
 import {
   CLASS_BUDGETS,
   FRESHNESS,
+  LinkReceiptResult,
   PolicyReason,
   Priority,
   SESSION,
+  type ClassBudget,
   type CustodyRecord,
+  type LinkReceiptResultValue,
   type Packet,
   type PeerObservationRecord,
   type PolicyReasonName,
   type PriorityValue,
 } from '@dsm/contracts';
-import { budgetClassFor, packetIdPrefixKey } from '@dsm/codec';
+import { budgetClassFor, packetIdPrefixKey, toEpochS } from '@dsm/codec';
 
 export interface RelayCandidate {
   readonly packetId: string;
@@ -74,6 +77,7 @@ export const UTILITY_WEIGHTS = {
 export function forwardingUtility(candidate: RelayCandidate, ctx: NeighborContext): ForwardingDecision {
   const { packet, custody } = candidate;
   const header = packet.header;
+  const budget = CLASS_BUDGETS[budgetClassFor(header.type, header.severity)];
 
   // --- Hard eligibility gates (02-... "Candidate eligibility") --------------
   if (ctx.peerInventory.has(packetIdPrefixKey(candidate.packetId))) {
@@ -90,6 +94,16 @@ export function forwardingUtility(candidate: RelayCandidate, ctx: NeighborContex
     return refuse(PolicyReason.COPY_BUDGET_EXHAUSTED);
   }
   if (custody.nextEligibleAtMs !== undefined && custody.nextEligibleAtMs > ctx.nowMs) {
+    return refuse(PolicyReason.COOLDOWN_ACTIVE);
+  }
+  // PER-PEER retry pacing. This was one scalar for the whole record, so a single
+  // hand-off silenced the packet for EVERY neighbour in range. It is now per
+  // peer AND much shorter (SESSION.PEER_RETRY_MS): the class retryCooldownS
+  // values exist to pace global replication, and gates 1 and 2 already stop us
+  // re-offering to a peer that actually holds the packet -- so all this needs
+  // to do is stop us hammering one that never answered.
+  const offeredAt = custody.offeredTo?.[ctx.peer.peerToken];
+  if (offeredAt !== undefined && ctx.nowMs - offeredAt < SESSION.PEER_RETRY_MS) {
     return refuse(PolicyReason.COOLDOWN_ACTIVE);
   }
   if (header.hopCount >= header.hopLimit) {
@@ -114,14 +128,21 @@ export function forwardingUtility(candidate: RelayCandidate, ctx: NeighborContex
   const attempts = ctx.peer.sessionsCompleted + ctx.peer.sessionsFailed;
   const reliability = attempts === 0 ? 0.5 : ctx.peer.sessionsCompleted / attempts;
 
-  const budget = CLASS_BUDGETS[budgetClassFor(header.type, header.severity)];
   const novelty = Math.max(0, 1 - custody.copiesMade / Math.max(1, budget.copyBudget));
 
   // Lower priority number = more urgent.
   const urgency = 1 - header.priority / 7;
 
   // Older eligible packets gain weight (queue fairness).
-  const ageS = Math.max(0, ctx.nowMs / 1000 - header.createdAt);
+  //
+  // `createdAt` is SECONDS SINCE THE DEMO EPOCH (TIME.DEMO_EPOCH_MS), not Unix
+  // seconds. Subtracting `ctx.nowMs / 1000` mixed the two bases, so this read
+  // about 1.7e9 seconds -- 55 years -- for a packet created a moment ago, and
+  // `age` saturated at 1 for EVERY packet. The term contributed a flat +0.10 to
+  // every score and could not distinguish anything. Every other consumer
+  // (validator, policy, engine) already converts with toEpochS; routing was the
+  // one that did not.
+  const ageS = Math.max(0, toEpochS(ctx.nowMs) - header.createdAt);
   const ttl = Math.max(1, header.expiresAt - header.createdAt);
   const age = Math.min(1, ageS / ttl);
 
@@ -228,20 +249,85 @@ export function planTransfer(
   return { offers, skipped, totalBytes: bytes };
 }
 
-/** Applies one successful transfer to a custody record. */
-export function afterTransfer(custody: CustodyRecord, peerToken: string, nowMs: number, type: number, severity: number): CustodyRecord {
-  const budget = CLASS_BUDGETS[budgetClassFor(type, severity)];
+/**
+ * Applies one OFFER -- a record successfully written to the link.
+ *
+ * AN OFFER IS NOT AN ACCEPTANCE. `sendRecord` resolving means the ATT write
+ * completed and the bytes reached the peer's GATT server. The peer still has
+ * fifteen validation gates and six policy decisions to run before the packet
+ * is durably held, and it may reject it as SUPERSEDED, TERMINAL_APPLIED,
+ * EXPIRED or DIGEST_CONFLICT after every one of those bytes arrived intact.
+ * SessionStateMachine.recordAcknowledged states the rule: "Transport write
+ * success is NOT acceptance."
+ *
+ * So this deliberately does NOT touch `knownHolders`. It used to, and because
+ * nothing ever prunes that list, one rejection meant the NEIGHBOR_ALREADY_HAS
+ * gate refused to offer that packet to that peer AGAIN, PERMANENTLY -- naming
+ * a neighbour that holds nothing as a holder. Only `afterReceipt` may add one.
+ *
+ * The cooldown is likewise recorded per peer rather than on the whole record.
+ */
+export function afterOffer(custody: CustodyRecord, peerToken: string, nowMs: number): CustodyRecord {
   return {
     ...custody,
     state: 'sent',
     copiesMade: custody.copiesMade + 1,
     copyBudgetRemaining: Math.max(0, custody.copyBudgetRemaining - 1),
     lastOfferedAtMs: nowMs,
-    nextEligibleAtMs: nowMs + budget.retryCooldownS * 1000,
-    knownHolders: custody.knownHolders.includes(peerToken)
-      ? custody.knownHolders
-      : [...custody.knownHolders, peerToken],
+    offeredTo: { ...custody.offeredTo, [peerToken]: nowMs },
   };
+}
+
+/**
+ * Applies a peer's LINK_RECEIPT to custody. This is the acceptance signal
+ * `afterOffer` withholds.
+ *
+ * The receipt was already being built, sent, stored and relayed onward -- and
+ * read by NOTHING. `linkReceiptCount` was initialised to zero and incremented
+ * nowhere, and no caller consumed `forPacketId`. The one fact that could
+ * correct a sender's custody was arriving and being discarded.
+ */
+export function afterReceipt(
+  custody: CustodyRecord,
+  nodeToken: string,
+  result: LinkReceiptResultValue,
+  budget: ClassBudget,
+): CustodyRecord {
+  const seen = { ...custody, linkReceiptCount: custody.linkReceiptCount + 1 };
+
+  // ACCEPTED and REJECTED_DUPLICATE both mean the peer HOLDS it -- a duplicate
+  // is a packet it had already stored -- so both make it a genuine holder and
+  // re-offering would only waste a session.
+  //
+  // KNOWN CAVEAT (accepted for demo scale): a DUPLICATE keeps the copy that
+  // afterOffer already spent, even though no new replication happened. The
+  // early push produces duplicates routinely (see RelayLoop.pushEager), so with
+  // more than copyBudget neighbours a phone can exhaust its budget on phones
+  // that already hold the packet. Refunding here, as REJECTED_FULL does below,
+  // is the one-line fix if reach ever matters more than this bound.
+  if (result === LinkReceiptResult.ACCEPTED || result === LinkReceiptResult.REJECTED_DUPLICATE) {
+    return {
+      ...seen,
+      knownHolders: seen.knownHolders.includes(nodeToken)
+        ? seen.knownHolders
+        : [...seen.knownHolders, nodeToken],
+    };
+  }
+
+  // REJECTED_FULL is transient: the peer was out of storage or queue, not
+  // unwilling. Refund the copy -- one that was never stored is not replication,
+  // and without the refund a peer under pressure drains the budget on packets
+  // nobody kept. Bounded by the class budget, and `copiesMade` is the audit
+  // trail so it is NOT rewound. The per-peer cooldown still paces the retry.
+  if (result === LinkReceiptResult.REJECTED_FULL) {
+    return { ...seen, copyBudgetRemaining: Math.min(budget.copyBudget, seen.copyBudgetRemaining + 1) };
+  }
+
+  // REJECTED_INVALID: the peer will not accept this packet at a later date
+  // either (superseded, terminal, expired, malformed). No holder, and no
+  // refund -- refunding here would retry forever against a permanent refusal.
+  // The copy budget bounds the retries and the per-peer cooldown paces them.
+  return seen;
 }
 
 /** Bounded exponential backoff with jitter after a failed session. */

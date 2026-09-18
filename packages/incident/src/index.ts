@@ -58,6 +58,8 @@ export interface IncidentView {
   readonly injured?: number;
   readonly mobility?: number;
   readonly shortNote?: string;
+  /** Wire field 10: a phrase id each device renders in its OWN language. */
+  readonly preparedPhraseId?: number;
   readonly latE7?: number;
   readonly lonE7?: number;
   readonly locationAccuracyM?: number;
@@ -139,6 +141,9 @@ export class IncidentReducer {
           existing.injured = numberOf(payload['injured']);
           existing.mobility = numberOf(payload['mobility']);
           existing.shortNote = stringOf(payload['shortNote']);
+          // Language-neutral: the READER renders this id in their own language,
+          // which free text can never do. Two bytes on the wire.
+          existing.preparedPhraseId = numberOf(payload['preparedPhraseId']);
           this.applyLocation(existing, payload, packet);
           existing.latestSourceSequence = seq ?? existing.latestSourceSequence;
           if (existing.state === 'draft') existing.state = 'created';
@@ -154,6 +159,7 @@ export class IncidentReducer {
           if (payload['injured'] !== undefined) existing.injured = numberOf(payload['injured']);
           if (payload['mobility'] !== undefined) existing.mobility = numberOf(payload['mobility']);
           if (payload['shortNote'] !== undefined) existing.shortNote = stringOf(payload['shortNote']);
+          if (payload['preparedPhraseId'] !== undefined) existing.preparedPhraseId = numberOf(payload['preparedPhraseId']);
           if (payload['location'] !== undefined) this.applyLocation(existing, payload, packet);
           existing.severity = packet.header.severity;
           existing.latestSourceSequence = seq ?? existing.latestSourceSequence;
@@ -270,6 +276,7 @@ export class IncidentReducer {
       injured: inc.injured,
       mobility: inc.mobility,
       shortNote: inc.shortNote,
+      preparedPhraseId: inc.preparedPhraseId,
       latE7: inc.latE7,
       lonE7: inc.lonE7,
       locationAccuracyM: inc.locationAccuracyM,
@@ -298,6 +305,13 @@ export class IncidentReducer {
     const payload = packet.payload as Record<string, unknown>;
     const direct = stringOf(payload['incidentId']);
     if (direct) return direct;
+    // KNOWN BUG (left for now): a LINK_RECEIPT carries forPacketId, never an
+    // incidentId, so this always returns undefined for receipts and apply()
+    // exits before its LINK_RECEIPT branch. delivery.distinctPeerReceipts is
+    // therefore always 0, and the victim's "copied to a nearby phone" step in
+    // sos/active.tsx never completes -- even with every neighbour confirmed.
+    // The persisted source of truth already exists: the distinct knownHolders
+    // on this incident's own packets' custody records.
     if (packet.header.type === MessageType.LINK_RECEIPT) return undefined;
     if (packet.header.type === MessageType.BACKEND_ACKNOWLEDGEMENT) return stringOf(payload['incidentId']);
     return undefined;
@@ -355,6 +369,7 @@ interface MutableIncident {
   injured?: number;
   mobility?: number;
   shortNote?: string;
+  preparedPhraseId?: number;
   latE7?: number;
   lonE7?: number;
   locationAccuracyM?: number;

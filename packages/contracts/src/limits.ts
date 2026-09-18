@@ -102,6 +102,14 @@ export const FIELD_LIMITS = {
   MAX_INJURED: 999,
   MAX_CHILDREN: 999,
   MAX_HELP_CATEGORIES: 6,
+  /**
+   * Widest accepted prepared-phrase id.
+   *
+   * Deliberately far above what any build ships: the id is protocol vocabulary
+   * resolved LOCALLY, so a handset must accept and relay an id it cannot render
+   * rather than rejecting a life-critical packet over a label it does not know.
+   */
+  MAX_PREPARED_PHRASE_ID: 255,
   MAX_LANGUAGE_PREFERENCES: 3,
   MAX_ROUTE_IDS_PER_HAZARD: 8,
   MAX_RESPONSE_OPTIONS: 8,
@@ -162,6 +170,58 @@ export const SESSION = {
   MAX_INVENTORY_ENTRIES: 48,
   /** Explicit critical IDs always sent in full before the compact summary. */
   MAX_CRITICAL_EXPLICIT_IDS: 16,
+  /**
+   * Per-peer retry pacing for one packet.
+   *
+   * NOT the class retryCooldownS. Those values (30s..600s) were written when
+   * the cooldown was one scalar for the WHOLE record and had to stand in for
+   * global replication pacing. Now that it is per peer, and that gate 1 (the
+   * peer's inventory) and gate 2 (receipt-confirmed knownHolders) already stop
+   * us re-offering to a peer that HAS the packet, the only job left is to
+   * avoid hammering a peer that never acknowledged. One contact cycle is
+   * enough; 30-60s of silence toward a neighbour that may simply have lost a
+   * receipt is pure delay on life-critical traffic.
+   */
+  PEER_RETRY_MS: 5_000,
+  /**
+   * Records pushed BEFORE the peer's inventory arrives.
+   *
+   * Waiting for reconciliation costs two extra round trips on top of connect,
+   * discovery and MTU -- and an SOS is the one thing that must not wait for a
+   * bookkeeping exchange. Only priority <= RESPONSE_CONTROL is eligible, so at
+   * most this many records per session can be redundant, and only ever
+   * life-critical ones.
+   */
+  EAGER_PUSH_MAX_RECORDS: 4,
+  // CAVEAT: this caps records per SESSION, not duplicates per packet. See
+  // RelayLoop.pushEager for the measured duplicate wave at each forced resync.
+  /**
+   * How long the initiator holds a session open after its last push, waiting
+   * for the peer's LINK_RECEIPTs.
+   *
+   * It used to close the instant pushOffers returned. sendRecord resolving only
+   * means the ATT write completed, so the peer's receipts were still in flight
+   * and were lost with the link -- which left knownHolders unpopulated and made
+   * this node re-offer the same packets to the same peer on the next contact.
+   * Well inside IDLE_TIMEOUT_MS and MAX_DURATION_MS.
+   */
+  RECEIPT_GRACE_MS: 1_500,
+  /**
+   * A KNOWN peer is reconciled at least this often, even when nothing appears
+   * to have changed.
+   *
+   * The session skip is allowed to trust `inventoryHint`, which is a 16-bit
+   * XOR fold: a mismatch is reliable, a MATCH is only probable. This bounds the
+   * cost of a false match -- or of a hint that has drifted, since the digest is
+   * only corrected in recomputeQueueSummary() -- to one interval rather than
+   * forever. Cheap: one handshake per peer per 30s is a few percent of radio
+   * time against the alternative of a permanently stuck packet.
+   */
+  FORCED_RESYNC_MS: 30_000,
+  // CAVEAT: each resync reconnects pairs that already hold the same packets,
+  // and the early push then re-sends life-critical packets both ways (measured:
+  // 20 duplicate SOS sends across 6 fully connected phones, once, at ~+30s).
+  // Raising this value delays that wave; it does not remove it.
   /** Backoff after a failed session, before jitter. */
   BACKOFF_BASE_MS: 2_000,
   BACKOFF_MAX_MS: 60_000,
@@ -191,6 +251,17 @@ export const STORAGE = {
   MAX_EVENT_LOG_ENTRIES: 5_000,
   /** How long a terminal record is kept to suppress stale copies (SOS-009). */
   TOMBSTONE_RETENTION_S: 2 * 3600,
+  /**
+   * How often the housekeeping pass runs.
+   *
+   * maintain() is the ONLY correction point for three one-directional values:
+   * `waitingPriority` is a running minimum that cannot rise when the packet
+   * that set it expires, `inventoryDigest` is an XOR that cannot be undone for
+   * a packet the repository evicted without saying which, and retention expiry
+   * happens nowhere else. It used to run once at startup, so a node that ever
+   * held an SOS advertised "life-critical waiting" until it was killed.
+   */
+  MAINTENANCE_INTERVAL_MS: 30_000,
 } as const;
 
 export const FRESHNESS = {

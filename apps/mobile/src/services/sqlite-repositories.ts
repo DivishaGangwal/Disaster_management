@@ -201,6 +201,8 @@ export class SQLitePacketRepository implements PacketRepository {
       const decoded = decodePacket(base64ToBytes(row.bytes_b64));
       if (!decoded.ok) return [];
       const custody = JSON.parse(row.custody_json) as CustodyRecord;
+      // CAVEAT: stored LINK_RECEIPTs are RESPONSE_CONTROL too, so they are never
+      // evicted here either -- see the LINK_RECEIPT storage note in the policy engine.
       if (decoded.packet.header.priority <= Priority.RESPONSE_CONTROL || custody.state === 'created-locally') return [];
       return [{ row, priority: decoded.packet.header.priority }];
     }).sort((left, right) => right.priority - left.priority || left.row.stored_at_ms - right.row.stored_at_ms);

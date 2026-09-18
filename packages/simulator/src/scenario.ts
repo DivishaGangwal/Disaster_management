@@ -124,6 +124,24 @@ export class Scenario {
     }
   }
 
+  /**
+   * Advertising as a real handset does it: every node repeats its LAST
+   * PUBLISHED advertisement, nothing is recomputed.
+   *
+   * gossip() republishes every node each round, which is convenient but
+   * flatters the code under test -- it hid for months that a phone receiving a
+   * relayed packet never republished, so the next hop could stall for 30s.
+   * Use this for anything whose correctness depends on what is actually on air.
+   */
+  async beacon(rounds = 3, stepMs = 1000): Promise<void> {
+    for (let i = 0; i < rounds; i += 1) {
+      for (const node of this.nodes.values()) {
+        if (node.relay.isRunning) node.adapter.rebroadcast();
+      }
+      await this.advance(stepMs);
+    }
+  }
+
   /** Which nodes hold a given packet. The multi-hop assertion. */
   async holdersOf(packetId: string): Promise<readonly string[]> {
     const holders: string[] = [];
